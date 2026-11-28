@@ -11,8 +11,8 @@ jobs:
     name: Linux Collector Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Run collector unit tests
@@ -24,8 +24,8 @@ jobs:
     name: Frontend Typecheck & Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -37,20 +37,25 @@ jobs:
     name: Windows Tauri Host Check & Tests
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
       - run: npm ci
       - run: npm run build
+      - name: Check Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
       - name: Run Rust unit tests
         working-directory: src-tauri
-        run: cargo test
+        run: cargo test --locked
       - name: Check Windows Tauri binary
         working-directory: src-tauri
-        run: cargo check --all-targets
+        run: cargo check --locked --all-targets

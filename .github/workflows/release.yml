@@ -1,0 +1,146 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify-collector:
+    name: Verify Linux Collector
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Run collector unit tests
+        run: python3 -m unittest discover -s agents/linux-agent -p "test_*.py" -v
+      - name: Smoke test collector --once
+        run: python3 agents/linux-agent/collector.py --once --pretty | head -n 40
+
+  build-windows:
+    name: Build Windows Installers & Portable Archive
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify tag matches package.json, Cargo.toml, and tauri.conf.json
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $pkgVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauriVer = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargoVer = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+
+          Write-Host "Tag: $tag | package.json: $pkgVer | tauri.conf.json: $tauriVer | Cargo.toml: $cargoVer"
+          if ("v$pkgVer" -ne $tag -or "v$tauriVer" -ne $tag -or "v$cargoVer" -ne $tag) {
+            Write-Error "Tag $tag does not match versions across package.json ($pkgVer), tauri.conf.json ($tauriVer), and Cargo.toml ($cargoVer)"
+            exit 1
+          }
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck frontend
+        run: npm run typecheck
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      - name: Build Tauri Windows installers (NSIS & MSI)
+        shell: bash
+        run: npx --no-install tauri build -- --locked
+
+      - name: Package release assets and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          $outDir = "release-assets"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $exePath = "src-tauri/target/release/wslplane.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Expected release binary missing at $exePath"
+          }
+
+          $nsis = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nsis) { throw "NSIS installer not found in src-tauri/target/release/bundle/nsis" }
+          if (-not $msi) { throw "MSI installer not found in src-tauri/target/release/bundle/msi" }
+
+          Copy-Item $nsis.FullName -Destination $outDir
+          Copy-Item $msi.FullName -Destination $outDir
+
+          $stage = "WSLPlane_${ver}_x64_portable"
+          New-Item -ItemType Directory -Force -Path "$stage/docs" | Out-Null
+          Copy-Item $exePath -Destination "$stage/wslplane.exe"
+          Copy-Item "README.md", "LICENSE", "CHANGELOG.md" -Destination $stage
+          Copy-Item "docs/protocol.md" -Destination "$stage/docs/protocol.md"
+          Compress-Archive -Path $stage -DestinationPath "$outDir/${stage}.zip" -Force
+          Remove-Item -Recurse -Force $stage
+
+          $lines = Get-ChildItem -Path $outDir -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Resolve-Path $outDir).Path "SHA256SUMS.txt"),
+            (($lines -join "`n") + "`n"),
+            (New-Object System.Text.UTF8Encoding($false))
+          )
+
+          Get-ChildItem -Path $outDir | Format-Table Name, Length
+          Get-Content "$outDir/SHA256SUMS.txt"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wslplane-windows-assets
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Create Draft GitHub Release
+    needs: [verify-collector, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: wslplane-windows-assets
+          path: release-assets
+
+      - name: Verify SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Create draft release with assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" release-assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --draft \
+            --title "WSLPlane ${GITHUB_REF_NAME}" \
+            --notes "Release notes pending maintainer review."

@@ -36,6 +36,22 @@ Key design choices:
 3. **Windowless `wsl.exe` calls:** Every Windows `wsl.exe` invocation sets `CREATE_NO_WINDOW` (`0x08000000`).
 4. **Extensible provider trait:** `src-tauri/src/providers/mod.rs` defines `WorkloadProvider` so v0.2 `wslc` support plugs in alongside `wsl_distro.rs`.
 
+## Download
+
+Pre-built Windows x64 binaries (NSIS installer `.exe`, MSI installer `.msi`, and a portable `.zip` archive) are published on [GitHub Releases](https://github.com/ejames-dev/wslplane/releases).
+
+Verify downloads against `SHA256SUMS.txt`:
+
+```powershell
+# PowerShell (Windows)
+Get-FileHash .\WSLPlane_0.1.0_x64-setup.exe -Algorithm SHA256
+```
+
+```bash
+# WSL / Linux
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
 ## Development
 
 ### Test the Linux Collector (inside WSL2 / Linux)
