@@ -1,0 +1,52 @@
+pub mod commands;
+pub mod models;
+pub mod providers;
+pub mod state;
+pub mod tray;
+pub mod watcher;
+
+use state::SharedState;
+use tauri::{Manager, RunEvent};
+
+/// Zero-dependency Linux `/proc` NDJSON collector embedded into the Rust binary
+/// and staged once into `/tmp/wslplane-collector-v1.py` inside running distros.
+pub const COLLECTOR_SCRIPT: &str = include_str!("../../agents/linux-agent/collector.py");
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let shared_state = SharedState::new();
+
+    let app = tauri::Builder::default()
+        .manage(shared_state.clone())
+        .setup(move |app| {
+            tray::init_tray(app.handle())?;
+            watcher::spawn_watcher(app.handle().clone(), shared_state.clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_telemetry_state,
+            commands::kill_process,
+            commands::renice_process,
+            commands::drop_caches,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building WSLPlane application");
+
+    app.run(|app_handle, event| match event {
+        // Destroy-window-on-close: when the main WebviewWindow closes, allow it
+        // to be destroyed to free WebView2 RAM, while keeping the tray daemon alive.
+        RunEvent::ExitRequested { api, .. } => {
+            let state = app_handle.state::<SharedState>();
+            if !state.is_exit_allowed() {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
+            let state = app_handle.state::<SharedState>().inner().clone();
+            tauri::async_runtime::block_on(async move {
+                state.stop_all_collectors().await;
+            });
+        }
+        _ => {}
+    });
+}

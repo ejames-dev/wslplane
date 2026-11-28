@@ -1,0 +1,112 @@
+"""Unit tests for the zero-dependency Linux /proc NDJSON collector."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+AGENT_DIR = Path(__file__).resolve().parent
+if str(AGENT_DIR) not in sys.path:
+    sys.path.insert(0, str(AGENT_DIR))
+
+import collector  # noqa: E402
+
+
+class CollectorUnitTests(unittest.TestCase):
+    def test_collect_vm_metrics_excludes_shmem_from_reclaimable_cache(self) -> None:
+        fake_meminfo = {
+            "MemTotal": 16384000,
+            "MemAvailable": 11200000,
+            "AnonPages": 2940000,
+            "Cached": 1900000,
+            "Shmem": 180000,
+            "Buffers": 100000,
+            "SReclaimable": 210000,
+            "SUnreclaim": 145000,
+            "SwapTotal": 4194304,
+            "SwapFree": 4181904,
+        }
+        with (
+            mock.patch.object(collector, "read_meminfo", return_value=fake_meminfo),
+            mock.patch.object(
+                collector,
+                "read_psi_memory",
+                return_value={"some_avg10": 0.25, "full_avg10": 0.0},
+            ),
+        ):
+            vm = collector.collect_vm_metrics()
+
+        self.assertEqual(vm["mem_total_kb"], 16384000)
+        self.assertEqual(vm["reclaimable_cache_kb"], 1820000)
+        self.assertEqual(vm["swap_used_kb"], 12400)
+        self.assertEqual(vm["psi_memory"], {"some_avg10": 0.25, "full_avg10": 0.0})
+
+    def test_read_proc_stat_handles_spaces_and_parens_in_comm(self) -> None:
+        # Fields after ') ': state(0), ppid(1), ..., utime(11), stime(12), ..., starttime(19)
+        tail = [
+            "S",   # 0: state
+            "4800",  # 1: ppid
+            "4821", "4800", "0", "-1", "4194304", "100", "0", "0", "0",  # 2..10
+            "250",  # 11: utime
+            "50",   # 12: stime
+            "0", "0", "20", "0", "4", "0",  # 13..18
+            "987654",  # 19: starttime
+        ]
+        raw = f"4821 (Web Content (1)) {' '.join(tail)}\n"
+        with mock.patch("builtins.open", mock.mock_open(read_data=raw)):
+            parsed = collector.read_proc_stat(4821)
+
+        self.assertEqual(parsed, ("Web Content (1)", 4800, 300, 987654))
+
+    def test_read_cgroup_prefers_unified_v2_hierarchy(self) -> None:
+        raw = "12:memory:/legacy\n0::/user.slice/user-1000.slice/session-1.scope\n"
+        with mock.patch("builtins.open", mock.mock_open(read_data=raw)):
+            self.assertEqual(
+                collector.read_cgroup(42),
+                "/user.slice/user-1000.slice/session-1.scope",
+            )
+
+    def test_read_memory_prefers_pss_and_falls_back_to_statm_on_permission_error(self) -> None:
+        smaps = "Rss: 4000 kB\nPss: 2500 kB\nPrivate_Dirty: 1800 kB\nSwapPss: 64 kB\n"
+        with mock.patch("builtins.open", mock.mock_open(read_data=smaps)):
+            self.assertEqual(collector.read_memory(99), (2500, "pss", 1800, 64))
+
+        def fake_open(path: str, *args: object, **kwargs: object) -> object:
+            if path.endswith("/smaps_rollup"):
+                raise PermissionError("denied")
+            return mock.mock_open(read_data="1024 512 100 0 0 0 0\n")()
+
+        expected_rss_kb = (512 * collector.PAGE_SIZE) // 1024
+        with mock.patch("builtins.open", side_effect=fake_open):
+            self.assertEqual(
+                collector.read_memory(99),
+                (expected_rss_kb, "rss_fallback", None, None),
+            )
+
+    def test_live_once_snapshot_matches_schema_v1(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(AGENT_DIR / "collector.py"), "--once", "--top", "10"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        payload = json.loads(lines[0])
+        self.assertEqual(payload["schema"], 1)
+        self.assertIsInstance(payload["ts_ms"], int)
+        self.assertIsInstance(payload["distro"], str)
+        self.assertIsInstance(payload["is_root"], bool)
+        self.assertIsNotNone(payload["vm"])
+        self.assertGreater(payload["vm"]["mem_total_kb"], 0)
+        self.assertIsInstance(payload["cgroups"], list)
+        self.assertIsInstance(payload["processes"], list)
+        self.assertLessEqual(len(payload["processes"]), 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
