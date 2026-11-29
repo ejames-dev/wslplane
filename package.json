@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "deploy": "npm run build && cf deploy dist"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",
@@ -22,6 +23,7 @@
     "@types/react": "^19.1.1",
     "@types/react-dom": "^19.1.1",
     "@vitejs/plugin-react": "^4.4.1",
+    "cf": "^1.0.0-rc.6",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
   }
