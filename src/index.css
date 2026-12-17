@@ -701,6 +701,54 @@ code {
   text-overflow: ellipsis;
 }
 
+.container-toggle {
+  width: 100%;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.container-toggle .card-subtitle {
+  float: right;
+  font-weight: 400;
+}
+
+.container-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.container-table td:first-child:not([colspan]) {
+  max-width: 260px;
+  overflow-wrap: anywhere;
+}
+
+.container-logs {
+  padding: 12px;
+  background: var(--bg);
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.container-events {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+
+.container-events summary {
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
 .proc-table-wrap {
   overflow-x: auto;
 }

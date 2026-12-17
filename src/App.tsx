@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActionBar } from "./components/ActionBar";
+import { Containers } from "./components/Containers";
 import { HostMemoryCard } from "./components/HostMemoryCard";
 import { MemoryXRayBar } from "./components/MemoryXRayBar";
 import { WorkloadTree } from "./components/WorkloadTree";
@@ -196,6 +197,7 @@ export function App() {
               onReniceProcess={reniceProcess}
               onClearSelection={() => setSelected(null)}
             />
+            <Containers preview={!inTauri} />
             <WorkloadTree
               distros={distros}
               activeDistro={activeDistro}

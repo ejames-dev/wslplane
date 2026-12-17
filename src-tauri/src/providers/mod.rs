@@ -1,4 +1,5 @@
 pub mod wsl_distro;
+pub mod wslc;
 
 use crate::models::DistroSnapshot;
 use std::future::Future;
@@ -18,9 +19,8 @@ pub enum ProviderEvent {
     Error { source: String, message: String },
 }
 
-/// Extensible workload provider boundary.
-/// v0.1.0 ships `wsl_distro::WslDistroProvider`; v0.2.0 plugs `wslc.rs` beside it
-/// without touching `tray.rs`, `watcher.rs`, or the top-level event bus.
+/// Background providers synchronized with the running distro list.
+/// Container sessions are independent of distros and queried on demand in wslc.
 pub trait WorkloadProvider: Send + Sync {
     fn id(&self) -> &'static str;
 

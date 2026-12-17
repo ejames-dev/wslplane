@@ -11,12 +11,16 @@
 - **Manual Controls:** Trigger `drop_caches` (`1` page cache or `3` all caches), `SIGTERM` / `SIGKILL`, and `renice` (`-20` to `19`) directly through validated Rust Tauri commands.
 - **Low-Overhead System Tray:** Live `vmmem` GB tooltip, quick cache-drop actions, and destroy-window-on-close so WebView2 RAM is reclaimed completely when closed to tray.
 
-### Explicitly Deferred (v0.2.0 / v0.3.0)
+### [Roadmap](docs/roadmap.md) (v0.2.0 / v0.3.0)
 
-- `wslc` container events, stats, logs, and lifecycle controls (plugs into `src-tauri/src/providers/mod.rs`)
+- **In progress, unreleased** — `wslc` container events, stats, logs, and lifecycle controls. [Guide](docs/containers.md)
+
 - `.wslconfig` and `wslc/settings.yaml` side-by-side editor
+
 - Automated host-pressure governor rules
+
 - `.vhdx` bloat detection and sparse/compact alerts
+
 - Compiling `linux-agent` into a static Rust `musl` binary
 
 ## Architecture
@@ -34,7 +38,7 @@ Key design choices:
 1. **Tauri v2 `lib.rs` + `capabilities/` split:** All `wsl.exe` orchestration stays strictly inside Rust (`providers/wsl_distro.rs` and `commands.rs`). No shell execution permission is exposed to the webview.
 2. **Embedded collector staging:** `collector.py` is embedded with `include_str!("../../agents/linux-agent/collector.py")` and staged once into `/tmp/wslplane-collector-v1.py` over stdin—no `/mnt/c` 9P paths required, so `automount=false` works out of the box.
 3. **Windowless `wsl.exe` calls:** Every Windows `wsl.exe` invocation sets `CREATE_NO_WINDOW` (`0x08000000`).
-4. **Extensible provider trait:** `src-tauri/src/providers/mod.rs` defines `WorkloadProvider` so v0.2 `wslc` support plugs in alongside `wsl_distro.rs`.
+4. **Workload providers:** `WorkloadProvider` manages background distro collectors. The `wslc` provider queries existing container sessions on demand while the container panel is open.
 
 ## Download
 
