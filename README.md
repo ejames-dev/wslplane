@@ -19,7 +19,7 @@
 
 - Automated host-pressure governor rules
 
-- `.vhdx` bloat detection and sparse/compact alerts
+- **Implemented, unreleased** — read-only VHDX bloat detection and sparse/compact alerts. [Guide](docs/storage.md)
 
 - Compiling `linux-agent` into a static Rust `musl` binary
 
@@ -67,8 +67,11 @@ python3 -m unittest discover -s agents/linux-agent -p "test_*.py"
 
 ### Run the Frontend
 
+Use Node.js 22.6+ for the frontend tests.
+
 ```bash
 npm install
+npm test
 npm run dev
 ```
 

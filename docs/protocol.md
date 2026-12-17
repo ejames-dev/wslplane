@@ -33,6 +33,11 @@ Each line written to stdout is a single JSON object matching `DistroSnapshot` in
   "ts_ms": 1795555740123,
   "distro": "Ubuntu",
   "is_root": true,
+  "root_fs": {
+    "total_bytes": 1081101176832,
+    "used_bytes": 23622320128,
+    "device_bytes": 1099511627776
+  },
   "vm": {
     "cpu_cores": 16,
     "mem_total_kb": 16384000,
@@ -77,6 +82,8 @@ Each line written to stdout is a single JSON object matching `DistroSnapshot` in
 ```
 
 ### Field Notes
+
+- `root_fs` is optional and nullable for every distro, including secondary collectors. The collector multiplies the block counts from `statvfs("/")` by `f_frsize`, using `f_blocks - f_bfree` for usage. If available, `device_bytes` reports the size of the root block device from sysfs. Both capacity and filesystem usage are in bytes.
 
 - `reclaimable_cache_kb`: `max(0, Cached - Shmem) + Buffers`. Linux `/proc/meminfo`'s
   `Cached` includes `Shmem` (`tmpfs`/IPC), which `drop_caches` cannot reclaim.
@@ -124,6 +131,7 @@ All commands execute strictly in Rust; shell access is never granted to the webv
 
 | Command | Arguments | Returns | Notes |
 | --- | --- | --- | --- |
+| `inspect_vhdx` | none | `DiskScan` | Reads local WSL 2 disk metadata on Windows. [Details](storage.md) |
 | `get_telemetry_state` | none | `TelemetrySnapshot` | Hydrates the UI immediately when the main window is opened or recreated. |
 | `kill_process` | `{ distro, pid, signal: "TERM" \| "KILL" }` | `ActionResult` | Rejects `pid <= 1` and inactive distros. |
 | `renice_process` | `{ distro, pid, priority: -20..=19 }` | `ActionResult` | Rejects `pid <= 1`, out-of-range priority, and inactive distros. |

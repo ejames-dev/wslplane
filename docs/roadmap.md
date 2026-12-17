@@ -14,9 +14,14 @@ Planned.
 
 Planned.
 
-## 4. VHDX bloat detection and sparse or compact alerts
+## 4. VHDX bloat detection and sparse or compact alerts — implemented, unreleased
 
-Planned.
+- [x] Inspect registered local WSL 2 disks without attaching them or starting a distro.
+- [x] Separate Windows allocation, file length, virtual capacity and Linux root usage.
+- [x] Show sparse status and advisory alerts. Suppress comparisons for stopped distros and stale samples.
+- [x] Test threshold boundaries, unavailable measurements and path checks. Verify the locked-disk fallback with running Ubuntu.
+
+See the [storage guide](storage.md) and [protocol](storage.md#vhdx-storage).
 
 ## 5. Static Rust musl collector
 
