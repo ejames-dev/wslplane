@@ -127,4 +127,7 @@ All commands execute strictly in Rust; shell access is never granted to the webv
 | `get_telemetry_state` | none | `TelemetrySnapshot` | Hydrates the UI immediately when the main window is opened or recreated. |
 | `kill_process` | `{ distro, pid, signal: "TERM" \| "KILL" }` | `ActionResult` | Rejects `pid <= 1` and inactive distros. |
 | `renice_process` | `{ distro, pid, priority: -20..=19 }` | `ActionResult` | Rejects `pid <= 1`, out-of-range priority, and inactive distros. |
+| `list_container_sessions` | none | `string[]` | Reads named sessions from `wslc system info --format json`. [Details](containers.md) |
+| `get_container_snapshot` | `{ session }` | `ContainerSnapshot` | Lists all containers, joins running stats by ID and returns up to 20 events from the last five minutes, newest first. [Details](containers.md) |
+| `container_action` | `{ session, id, action }` | `string` | Accepts `logs`, `start`, `stop` or `restart`. Checks the 64-digit hex ID against a fresh list. [Details](containers.md) |
 | `drop_caches` | `{ distro, level: 1 \| 3 }` | `ActionResult` | Runs `sync` then writes `1` (page cache) or `3` (page cache + dentries/inodes) to `/proc/sys/vm/drop_caches`. |
