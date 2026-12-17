@@ -15,10 +15,10 @@ events and commands exposed by the Windows host daemon (`src-tauri/`).
   pipe (avoiding `/mnt/c` 9P paths so `automount=false` works cleanly) and runs:
 
   ```text
-  wsl.exe -d <distro> -u root -- python3 -u /tmp/wslplane-collector-v1.py --interval 1.5
+  wsl.exe -d <distro> -u root -- python3 -u /tmp/wslplane-collector-v1.py --interval 1.5 --governor
   ```
 
-- Secondary distros sharing the same WSL2 utility VM are started with `--no-vm`
+- Secondary distros sharing the same WSL2 utility VM use `--no-vm` in place of `--governor`
   so `/proc/meminfo` and `/proc/pressure/memory` are collected once per tick.
 - Every `wsl.exe` invocation sets `CREATE_NO_WINDOW` (`0x08000000`) on Windows.
 
@@ -126,5 +126,7 @@ All commands execute strictly in Rust; shell access is never granted to the webv
 | --- | --- | --- | --- |
 | `get_telemetry_state` | none | `TelemetrySnapshot` | Hydrates the UI immediately when the main window is opened or recreated. |
 | `kill_process` | `{ distro, pid, signal: "TERM" \| "KILL" }` | `ActionResult` | Rejects `pid <= 1` and inactive distros. |
+| `get_governor` | none | `GovernorStatus` | Reads the active rules, current reason and most recent decision. [Details](governor.md) |
+| `set_governor` | `{ rules, confirmed }` | `GovernorStatus` | Validates the complete rule set. Automatic mode requires `confirmed: true`. [Details](governor.md) |
 | `renice_process` | `{ distro, pid, priority: -20..=19 }` | `ActionResult` | Rejects `pid <= 1`, out-of-range priority, and inactive distros. |
 | `drop_caches` | `{ distro, level: 1 \| 3 }` | `ActionResult` | Runs `sync` then writes `1` (page cache) or `3` (page cache + dentries/inodes) to `/proc/sys/vm/drop_caches`. |

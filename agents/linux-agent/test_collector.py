@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
@@ -17,6 +18,64 @@ import collector  # noqa: E402
 
 
 class CollectorUnitTests(unittest.TestCase):
+    def test_governor_pipe_ack_is_emitted_once_and_eof_resumes_sampling(self) -> None:
+        stdin = io.StringIO("drop-page-cache 10000\n")
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["collector.py", "--governor"]),
+            mock.patch.object(sys, "stdin", stdin),
+            mock.patch.object(sys, "stdout", stdout),
+            mock.patch.object(collector.signal, "signal"),
+            mock.patch.object(collector.os, "geteuid", return_value=0),
+            mock.patch.object(collector.time, "time", return_value=10),
+            mock.patch.object(collector.select, "select", return_value=([stdin], [], [])),
+            mock.patch.object(collector.time, "sleep", side_effect=BrokenPipeError),
+            mock.patch.object(collector, "collect_processes", return_value=([], [], {})),
+            mock.patch.object(collector, "collect_vm_metrics", return_value={}),
+            mock.patch.object(collector, "governor_request", return_value={"ts_ms": 10000, "error": None}) as request,
+        ):
+            self.assertEqual(collector.main(), 0)
+        request.assert_called_once_with("drop-page-cache 10000\n", 10000)
+        first, second, third = map(json.loads, stdout.getvalue().splitlines())
+        self.assertNotIn("governor_ack", first)
+        self.assertEqual(second["governor_ack"], {"ts_ms": 10000, "error": None})
+        self.assertNotIn("governor_ack", third)
+
+    def test_governor_can_only_drop_page_cache_for_current_sample(self) -> None:
+        with (
+            mock.patch.object(collector.os, "geteuid", return_value=0),
+            mock.patch.object(collector.os, "sync") as sync,
+            mock.patch.object(collector.time, "time", return_value=10),
+            mock.patch("builtins.open", mock.mock_open()) as output,
+        ):
+            for line in ["drop-page-cache 9000", "drop-all 10000", "drop-page-cache 10000; exit"]:
+                self.assertTrue(collector.governor_request(line, 10000)["error"])
+            sync.assert_not_called()
+            output.assert_not_called()
+            ack = collector.governor_request("drop-page-cache 10000\r\n", 10000)
+            self.assertEqual(ack, {"ts_ms": 10000, "error": None})
+            sync.assert_called_once_with()
+            output.assert_called_once_with("/proc/sys/vm/drop_caches", "w", encoding="ascii")
+            output().write.assert_called_once_with("1\n")
+
+    def test_governor_refuses_non_root_and_expired_samples_and_reports_io_errors(self) -> None:
+        with (
+            mock.patch.object(collector.os, "geteuid", return_value=1000) as uid,
+            mock.patch.object(collector.os, "sync") as sync,
+            mock.patch.object(collector.time, "time", side_effect=[20, 10, 16, 10, 10]),
+            mock.patch("builtins.open", side_effect=PermissionError("read-only")) as output,
+        ):
+            def request():
+                return collector.governor_request("drop-page-cache 10000", 10000)["error"]
+
+            self.assertIn("root", request())
+            uid.return_value = 0
+            self.assertIn("expired", request())
+            sync.assert_not_called()
+            self.assertIn("during sync", request())
+            output.assert_not_called()
+            self.assertEqual(request(), "read-only")
+
     def test_collect_vm_metrics_excludes_shmem_from_reclaimable_cache(self) -> None:
         fake_meminfo = {
             "MemTotal": 16384000,
