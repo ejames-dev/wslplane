@@ -8,6 +8,9 @@ pub mod watcher;
 use state::SharedState;
 use tauri::{Manager, RunEvent};
 
+#[cfg(windows)]
+mod disks;
+
 /// Zero-dependency Linux `/proc` NDJSON collector embedded into the Rust binary
 /// and staged once into `/tmp/wslplane-collector-v1.py` inside running distros.
 pub const COLLECTOR_SCRIPT: &str = include_str!("../../agents/linux-agent/collector.py");
@@ -25,6 +28,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_telemetry_state,
+            #[cfg(windows)]
+            disks::inspect_vhdx,
             commands::kill_process,
             commands::renice_process,
             commands::drop_caches,

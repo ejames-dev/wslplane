@@ -78,6 +78,8 @@ pub struct DistroSnapshot {
     pub ts_ms: u64,
     pub distro: String,
     pub is_root: bool,
+    #[serde(default)]
+    pub root_fs: Option<RootFilesystem>,
     pub vm: Option<VmMetrics>,
     pub cgroups: Vec<CgroupSummary>,
     pub processes: Vec<Process>,
@@ -96,6 +98,13 @@ pub struct HostMetrics {
     pub linux_held_kb: Option<u64>,
     pub unreturned_balloon_kb: u64,
     pub running_distros: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RootFilesystem {
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub device_bytes: Option<u64>,
 }
 
 impl HostMetrics {
@@ -212,11 +221,24 @@ mod tests {
         let snapshot: DistroSnapshot = serde_json::from_str(sample).expect("valid schema v1");
         assert_eq!(snapshot.schema, 1);
         assert_eq!(snapshot.distro, "Ubuntu");
+        assert_eq!(snapshot.root_fs, None);
         assert!(snapshot.is_root);
         let vm = snapshot.vm.expect("vm metrics present");
         assert_eq!(vm.linux_held_kb(), 5_295_000);
         assert_eq!(snapshot.processes[0].mem_source, MemSource::Pss);
         assert!(snapshot.processes[0].gpu_active);
+    }
+
+    #[test]
+    fn carries_per_distro_root_usage_without_a_vm_sample() {
+        let frame: DistroSnapshot = serde_json::from_str(r#"{
+            "schema":1, "ts_ms":1, "distro":"Ubuntu", "is_root":false,
+            "root_fs":{"total_bytes":1081101176832,"used_bytes":123681554432,"device_bytes":1099511627776},
+            "vm":null, "cgroups":[], "processes":[]
+        }"#).unwrap();
+        let payload = serde_json::to_value(frame).unwrap();
+        assert_eq!(payload["root_fs"]["device_bytes"], 1099511627776_u64);
+        assert_eq!(payload["root_fs"]["used_bytes"], 123681554432_u64);
     }
 
     #[test]

@@ -87,6 +87,36 @@ class CollectorUnitTests(unittest.TestCase):
                 (expected_rss_kb, "rss_fallback", None, None),
             )
 
+    def test_root_usage_excludes_free_reserved_blocks(self) -> None:
+        fs = mock.Mock(f_blocks=1000, f_bfree=350, f_bavail=300, f_frsize=4096)
+        with (
+            mock.patch.object(collector.os, "statvfs", return_value=fs) as stat,
+            mock.patch.object(collector.os, "stat", return_value=mock.Mock(st_dev=collector.os.makedev(8, 48))),
+            mock.patch("builtins.open", mock.mock_open(read_data="8192")) as device,
+        ):
+            self.assertEqual(collector.root_filesystem()["device_bytes"], 4194304)
+            device.assert_called_once_with("/sys/dev/block/8:48/size", encoding="ascii")
+            stat.assert_called_once_with("/")
+            device.side_effect = OSError
+            self.assertEqual(
+                collector.root_filesystem(),
+                {"total_bytes": 4096000, "used_bytes": 2662400},
+            )
+            fs.f_bfree = 1001
+            self.assertIsNone(collector.root_filesystem())
+        with mock.patch.object(collector.os, "statvfs", side_effect=OSError):
+            self.assertIsNone(collector.root_filesystem())
+
+    def test_secondary_collector_reports_its_own_root(self) -> None:
+        output = subprocess.check_output(
+            [sys.executable, str(AGENT_DIR / "collector.py"), "--once", "--no-vm", "--top", "1"],
+            text=True,
+        )
+        frame = json.loads(output)
+        self.assertIsNone(frame["vm"])
+        self.assertGreater(frame["root_fs"]["total_bytes"], 0)
+        self.assertLessEqual(frame["root_fs"]["used_bytes"], frame["root_fs"]["total_bytes"])
+
     def test_live_once_snapshot_matches_schema_v1(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(AGENT_DIR / "collector.py"), "--once", "--top", "10"],

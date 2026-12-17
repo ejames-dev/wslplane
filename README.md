@@ -11,12 +11,16 @@
 - **Manual Controls:** Trigger `drop_caches` (`1` page cache or `3` all caches), `SIGTERM` / `SIGKILL`, and `renice` (`-20` to `19`) directly through validated Rust Tauri commands.
 - **Low-Overhead System Tray:** Live `vmmem` GB tooltip, quick cache-drop actions, and destroy-window-on-close so WebView2 RAM is reclaimed completely when closed to tray.
 
-### Explicitly Deferred (v0.2.0 / v0.3.0)
+### [Roadmap](docs/roadmap.md) (v0.2.0 / v0.3.0)
 
 - `wslc` container events, stats, logs, and lifecycle controls (plugs into `src-tauri/src/providers/mod.rs`)
+
 - `.wslconfig` and `wslc/settings.yaml` side-by-side editor
+
 - Automated host-pressure governor rules
-- `.vhdx` bloat detection and sparse/compact alerts
+
+- **Implemented, unreleased** — read-only VHDX bloat detection and sparse/compact alerts. [Guide](docs/storage.md)
+
 - Compiling `linux-agent` into a static Rust `musl` binary
 
 ## Architecture
@@ -63,8 +67,11 @@ python3 -m unittest discover -s agents/linux-agent -p "test_*.py"
 
 ### Run the Frontend
 
+Use Node.js 22.6+ for the frontend tests.
+
 ```bash
 npm install
+npm test
 npm run dev
 ```
 

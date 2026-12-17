@@ -877,6 +877,54 @@ code {
   color: var(--text);
 }
 
+.disks summary {
+  cursor: pointer;
+  color: var(--text);
+}
+
+.disks summary > * {
+  margin-right: 12px;
+}
+
+.disks {
+  overflow-wrap: anywhere;
+}
+
+.disk-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.disk-heading button {
+  margin-left: auto;
+}
+
+.disk-row {
+  border-top: 1px solid var(--border);
+  margin: 10px 0;
+}
+
+.disk-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.disk-metrics dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.disk-metrics dd {
+  margin: 3px 0 0;
+  font-weight: 600;
+}
+
 .empty-table {
   padding: 28px 16px;
   text-align: center;
