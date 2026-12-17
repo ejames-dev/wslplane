@@ -124,6 +124,8 @@ code {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .updated-at {
@@ -797,6 +799,109 @@ code {
 .badge-gpu-sm {
   padding: 1px 6px;
   font-size: 10px;
+}
+
+.config-dialog {
+  color: var(--text);
+  width: min(1060px, calc(100vw - 40px));
+  max-height: calc(100dvh - 40px);
+  padding: 20px;
+  border-color: var(--border-strong);
+  box-shadow: 0 22px 64px #0009;
+}
+
+.config-dialog::backdrop {
+  background: rgba(3, 7, 14, 0.76);
+}
+
+.config-heading,
+.config-actions,
+.config-values {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.config-heading {
+  justify-content: space-between;
+}
+
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 16px 0;
+}
+
+.config-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.config-pane label,
+.config-help,
+.config-values {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+
+.config-values {
+  gap: 18px;
+  margin: 14px 0 10px;
+}
+
+.config-values strong {
+  margin-left: 4px;
+  color: var(--cyan);
+}
+
+.config-pane textarea {
+  width: 100%;
+  flex: 1 0 auto;
+  height: clamp(180px, 40dvh, 480px);
+  resize: vertical;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  tab-size: 2;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+}
+
+.config-pane textarea:focus {
+  outline: 1px solid var(--cyan);
+}
+
+.config-pane textarea[aria-invalid="true"] {
+  border-color: var(--amber);
+}
+
+.config-help {
+  min-height: 2.9em;
+}
+
+.config-actions {
+  margin-top: 10px;
+}
+
+.config-actions > :first-child {
+  margin-right: auto;
+}
+
+@media (max-width: 760px) {
+  .config-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .banner {
