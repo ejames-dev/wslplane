@@ -1,4 +1,5 @@
 pub mod commands;
+mod config;
 pub mod models;
 pub mod providers;
 pub mod state;
@@ -24,6 +25,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            config::read_config,
+            config::save_config,
             commands::get_telemetry_state,
             commands::kill_process,
             commands::renice_process,

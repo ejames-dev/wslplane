@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { ActionBar } from "./components/ActionBar";
 import { HostMemoryCard } from "./components/HostMemoryCard";
 import { MemoryXRayBar } from "./components/MemoryXRayBar";
 import { WorkloadTree } from "./components/WorkloadTree";
 import { useTelemetry } from "./hooks/useTelemetry";
 import type { SelectedProcess } from "./types/telemetry";
+
+const ConfigEditor = lazy(() => import("./components/ConfigEditor"));
 
 export function App() {
   const {
@@ -27,6 +29,7 @@ export function App() {
 
   const [activeDistro, setActiveDistro] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedProcess | null>(null);
+  const [editingConfig, setEditingConfig] = useState(false);
 
   const distroNames = useMemo(() => Object.keys(distros).sort(), [distros]);
 
@@ -106,6 +109,14 @@ export function App() {
         </div>
 
         <div className="top-status">
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-haspopup="dialog"
+            onClick={() => setEditingConfig(true)}
+          >
+            Configuration
+          </button>
           {!inTauri && (
             <button
               type="button"
@@ -124,6 +135,12 @@ export function App() {
           </span>
         </div>
       </header>
+
+      {editingConfig && (
+        <Suspense fallback={<span role="status">Loading configuration editor…</span>}>
+          <ConfigEditor preview={!inTauri} onClose={() => setEditingConfig(false)} />
+        </Suspense>
+      )}
 
       {feedback && (
         <div

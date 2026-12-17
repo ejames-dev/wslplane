@@ -125,6 +125,8 @@ All commands execute strictly in Rust; shell access is never granted to the webv
 | Command | Arguments | Returns | Notes |
 | --- | --- | --- | --- |
 | `get_telemetry_state` | none | `TelemetrySnapshot` | Hydrates the UI immediately when the main window is opened or recreated. |
+| `read_config` | `{ file }` | `ConfigDocument` | Reads one Windows configuration file. Missing files return empty text and a null revision. [Details](configuration.md) |
+| `save_config` | `{ file, revision, text }` | `ConfigDocument` | Saves one revision and returns the new baseline. A null revision can only create a file. [Details](configuration.md) |
 | `kill_process` | `{ distro, pid, signal: "TERM" \| "KILL" }` | `ActionResult` | Rejects `pid <= 1` and inactive distros. |
 | `renice_process` | `{ distro, pid, priority: -20..=19 }` | `ActionResult` | Rejects `pid <= 1`, out-of-range priority, and inactive distros. |
 | `drop_caches` | `{ distro, level: 1 \| 3 }` | `ActionResult` | Runs `sync` then writes `1` (page cache) or `3` (page cache + dentries/inodes) to `/proc/sys/vm/drop_caches`. |

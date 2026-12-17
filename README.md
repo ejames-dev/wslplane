@@ -15,7 +15,7 @@
 
 - `wslc` container events, stats, logs, and lifecycle controls (plugs into `src-tauri/src/providers/mod.rs`)
 
-- `.wslconfig` and `wslc/settings.yaml` side-by-side editor
+- **Implemented, unreleased** — side-by-side editor for `.wslconfig` and `wslc/settings.yaml`. [Guide](docs/configuration.md)
 
 - Automated host-pressure governor rules
 
@@ -67,8 +67,11 @@ python3 -m unittest discover -s agents/linux-agent -p "test_*.py"
 
 ### Run the Frontend
 
+Use Node.js 22.6+ for the frontend tests.
+
 ```bash
 npm install
+npm test
 npm run dev
 ```
 
