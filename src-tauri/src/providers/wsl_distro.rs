@@ -225,8 +225,12 @@ async fn run_distro_loop(
         cmd.arg("--no-vm");
     }
 
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
+    if collect_vm {
+        cmd.arg("--governor").stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
@@ -279,10 +283,13 @@ async fn run_distro_loop(
                                     });
                                     continue;
                                 }
-                                if snapshot.distro.is_empty() || snapshot.distro == "unknown" {
-                                    snapshot.distro = distro.clone();
+                                // Bind the snapshot to the process we started, regardless of
+                                // the distro name reported by the guest environment.
+                                snapshot.distro = distro.clone();
+                                if let Some(pipe) = child.stdin.as_mut() {
+                                    crate::governor::process_sample(&state, &snapshot, pipe).await;
                                 }
-                                let _ = tx.send(ProviderEvent::DistroSnapshot(snapshot));
+                                let _ = tx.send(ProviderEvent::DistroSnapshot(Box::new(snapshot)));
                             }
                             Err(err) => {
                                 let _ = tx.send(ProviderEvent::Error {

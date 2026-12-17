@@ -13,7 +13,7 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone)]
 pub enum ProviderEvent {
-    DistroSnapshot(DistroSnapshot),
+    DistroSnapshot(Box<DistroSnapshot>),
     DistroStopped { distro: String },
     Error { source: String, message: String },
 }

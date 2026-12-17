@@ -24,7 +24,7 @@ pub fn is_vmmem_process(name: &str) -> bool {
     )
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -116,6 +116,7 @@ pub fn spawn_watcher(app: AppHandle, state: SharedState) {
             ticker.tick().await;
 
             let (host_total_kb, host_available_kb, vmmem) = sample_windows_host(&mut sys);
+            let sampled_at = now_ms();
             let host_used_kb = host_total_kb.saturating_sub(host_available_kb);
 
             let (wsl_running, vmmem_pid, vmmem_name, vmmem_working_set_kb, running_distros) =
@@ -160,7 +161,7 @@ pub fn spawn_watcher(app: AppHandle, state: SharedState) {
                 };
 
                 let mut metrics = HostMetrics {
-                    ts_ms: now_ms(),
+                    ts_ms: sampled_at,
                     host_total_kb,
                     host_available_kb,
                     host_used_kb,
@@ -173,6 +174,9 @@ pub fn spawn_watcher(app: AppHandle, state: SharedState) {
                     running_distros,
                 };
                 metrics.recompute_balloon(linux_held_kb);
+                guard
+                    .governor
+                    .observe_host(&metrics, std::time::Instant::now(), now_ms());
                 guard.host = metrics.clone();
                 metrics
             };
@@ -191,6 +195,7 @@ async fn consume_provider_events(
     while let Some(event) = rx.recv().await {
         match event {
             ProviderEvent::DistroSnapshot(snapshot) => {
+                let snapshot = *snapshot;
                 let updated_host = {
                     let mut guard = state.inner.write().await;
                     if let Some(ref vm) = snapshot.vm {

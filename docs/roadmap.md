@@ -10,9 +10,14 @@ Planned.
 
 Planned.
 
-## 3. Automated host-pressure governor
+## 3. Automated host-pressure governor — implemented, unreleased
 
-Planned.
+- [x] Replay Windows and VM samples in dry-run mode. Verify that stopped WSL, stale samples and non-root collectors produce no requests.
+- [x] Add configurable pressure, cache, duration and cooldown rules. Require recovery before rearming.
+- [x] Keep the governor off by default, require confirmation for automatic mode and show the most recent result.
+- [x] Send only page-cache requests over the existing collector pipe. Test acknowledgements, errors and timeouts with simulated writes.
+
+See the [governor guide](governor.md) and [protocol](governor.md#host-pressure-governor). Live performance and the amount of RAM returned to Windows depend on the workload.
 
 ## 4. VHDX bloat detection and sparse or compact alerts
 

@@ -830,6 +830,51 @@ code {
   font-size: 13px;
 }
 
+.governor summary {
+  cursor: pointer;
+  color: var(--text);
+}
+
+.governor summary > * {
+  margin-right: 12px;
+}
+
+.governor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 12px;
+}
+
+.governor-fields label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.governor-fields input {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 7px 10px;
+}
+
+.governor-fields input[aria-invalid="true"] {
+  border-color: var(--amber);
+}
+
+.governor-controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.governor-last {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+
 .idle-state {
   text-align: center;
   padding: 36px 24px;

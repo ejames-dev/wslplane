@@ -17,7 +17,7 @@
 
 - `.wslconfig` and `wslc/settings.yaml` side-by-side editor
 
-- Automated host-pressure governor rules
+- **Implemented, unreleased** — opt-in host-pressure governor with a dry run. [Guide](docs/governor.md)
 
 - `.vhdx` bloat detection and sparse/compact alerts
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import select
 import signal
 import sys
 import time
@@ -281,11 +282,33 @@ def collect_processes(
     return processes, cgroups, next_cpu
 
 
+def governor_request(line: str, sample_ms: int) -> dict[str, Any]:
+    """Accept one fixed action, bound to the sample just sent on this pipe."""
+    ack = {"ts_ms": sample_ms, "error": None}
+    if line.rstrip("\r\n") != f"drop-page-cache {sample_ms}":
+        ack["error"] = "Unrecognized or expired request"
+    elif os.geteuid() != 0:
+        ack["error"] = "Collector is not running as root"
+    else:
+        try:
+            if not 0 <= int(time.time() * 1000) - sample_ms <= 5000:
+                raise OSError("Sample expired before sync")
+            os.sync()
+            if not 0 <= int(time.time() * 1000) - sample_ms <= 5000:
+                raise OSError("Sample expired during sync")
+            with open("/proc/sys/vm/drop_caches", "w", encoding="ascii") as output:
+                output.write("1\n")
+        except OSError as exc:
+            ack["error"] = str(exc)
+    return ack
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="WSL2 /proc NDJSON telemetry collector")
     parser.add_argument("--interval", type=float, default=1.5, help="Sample interval in seconds")
     parser.add_argument("--top", type=int, default=0, help="Limit emitted processes to top N by memory (0 = all)")
     parser.add_argument("--no-vm", action="store_true", help="Skip VM-wide /proc/meminfo & PSI collection")
+    parser.add_argument("--governor", action="store_true", help="Listen for page-cache requests from the host pipe")
     parser.add_argument("--once", action="store_true", help="Emit a single snapshot and exit")
     parser.add_argument("--pretty", action="store_true", help="Pretty-print JSON for manual inspection")
     args = parser.parse_args()
@@ -295,6 +318,8 @@ def main() -> int:
 
     distro = os.environ.get("WSL_DISTRO_NAME", "unknown")
     is_root = os.geteuid() == 0
+    control = args.governor and not args.no_vm and is_root and not sys.stdin.isatty()
+    ack = None
     prev_cpu: dict[tuple[int, int], int] = {}
     prev_ts: float | None = None
 
@@ -316,6 +341,9 @@ def main() -> int:
                 "processes": processes,
             }
 
+            if ack is not None:
+                payload["governor_ack"] = ack
+                ack = None
             if args.pretty:
                 sys.stdout.write(json.dumps(payload, indent=2) + "\n")
             else:
@@ -327,7 +355,14 @@ def main() -> int:
 
             elapsed = time.monotonic() - now_mono
             sleep_for = max(0.05, args.interval - elapsed)
-            time.sleep(sleep_for)
+            if control and select.select([sys.stdin], [], [], sleep_for)[0]:
+                line = sys.stdin.readline(80)
+                if line:
+                    ack = governor_request(line, payload["ts_ms"])
+                else:
+                    control = False
+            elif not control:
+                time.sleep(sleep_for)
     except (KeyboardInterrupt, BrokenPipeError):
         return 0
 
