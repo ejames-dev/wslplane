@@ -9,9 +9,8 @@ pub mod watcher;
 use state::SharedState;
 use tauri::{Manager, RunEvent};
 
-/// Zero-dependency Linux `/proc` NDJSON collector embedded into the Rust binary
-/// and staged once into `/tmp/wslplane-collector-v1.py` inside running distros.
-pub const COLLECTOR_SCRIPT: &str = include_str!("../../agents/linux-agent/collector.py");
+/// Built and verified on Linux by agents/linux-agent/verify.py before the host build.
+const COLLECTOR_BINARY: &[u8] = include_bytes!("../../agents/linux-agent/bin/wslplane-collector");
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

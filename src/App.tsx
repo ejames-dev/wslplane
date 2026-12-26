@@ -186,9 +186,8 @@ export function App() {
               <div className="idle-hint">
                 <strong>Automatic attach</strong>
                 <span>
-                  Start any WSL2 distro and WSLPlane will stage the embedded{" "}
-                  <code>/proc</code> collector into <code>/tmp/wslplane-collector-v1.py</code>{" "}
-                  automatically.
+                  Start a WSL2 distro and WSLPlane will automatically stage its embedded
+                  collector in <code>/tmp</code>. No Python installation is needed.
                 </span>
               </div>
               <div className="idle-hint">

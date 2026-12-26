@@ -6,28 +6,9 @@ pub const EVENT_DISTRO_SNAPSHOT: &str = "wslplane://distro-snapshot";
 pub const EVENT_DISTRO_STOPPED: &str = "wslplane://distro-stopped";
 pub const EVENT_PROVIDER_ERROR: &str = "wslplane://provider-error";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct PsiMemory {
-    #[serde(default)]
-    pub some_avg10: Option<f64>,
-    #[serde(default)]
-    pub full_avg10: Option<f64>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct VmMetrics {
-    pub cpu_cores: u32,
-    pub mem_total_kb: u64,
-    pub mem_available_kb: u64,
-    pub app_anon_kb: u64,
-    pub shmem_kb: u64,
-    pub reclaimable_cache_kb: u64,
-    pub slab_reclaimable_kb: u64,
-    pub slab_unreclaimable_kb: u64,
-    pub swap_total_kb: u64,
-    pub swap_used_kb: u64,
-    pub psi_memory: Option<PsiMemory>,
-}
+#[path = "../../shared/telemetry.rs"]
+mod telemetry;
+pub use telemetry::*;
 
 impl VmMetrics {
     /// Total RAM currently held by Linux (active anonymous pages, non-droppable
@@ -42,42 +23,13 @@ impl VmMetrics {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct CgroupSummary {
-    pub path: String,
-    pub proc_count: u32,
-    pub mem_kb: u64,
-    pub cpu_pct: f64,
-    pub gpu_active: bool,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum MemSource {
-    Pss,
-    RssFallback,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Process {
-    pub pid: u32,
-    pub ppid: u32,
-    pub name: String,
-    pub cmdline: String,
-    pub cgroup: String,
-    pub mem_kb: u64,
-    pub mem_source: MemSource,
-    pub private_dirty_kb: Option<u64>,
-    pub swap_pss_kb: Option<u64>,
-    pub cpu_pct: Option<f64>,
-    pub gpu_active: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DistroSnapshot {
     pub schema: u32,
     pub ts_ms: u64,
     pub distro: String,
     pub is_root: bool,
+    #[serde(default)]
+    pub root_fs: Option<RootFilesystem>,
     pub vm: Option<VmMetrics>,
     pub cgroups: Vec<CgroupSummary>,
     pub processes: Vec<Process>,
@@ -161,6 +113,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn accepts_shared_collector_fixture() {
+        let value: serde_json::Value = serde_json::from_str(include_str!(
+            "../../agents/linux-agent/fixtures/schema-v1.json"
+        ))
+        .unwrap();
+        let frame: DistroSnapshot = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(frame).unwrap(), value);
+    }
+
+    #[test]
     fn parses_schema_v1_snapshot_contract() {
         let sample = r#"{
           "schema": 1,
@@ -212,11 +174,24 @@ mod tests {
         let snapshot: DistroSnapshot = serde_json::from_str(sample).expect("valid schema v1");
         assert_eq!(snapshot.schema, 1);
         assert_eq!(snapshot.distro, "Ubuntu");
+        assert_eq!(snapshot.root_fs, None);
         assert!(snapshot.is_root);
         let vm = snapshot.vm.expect("vm metrics present");
         assert_eq!(vm.linux_held_kb(), 5_295_000);
         assert_eq!(snapshot.processes[0].mem_source, MemSource::Pss);
         assert!(snapshot.processes[0].gpu_active);
+    }
+
+    #[test]
+    fn carries_per_distro_root_usage_without_a_vm_sample() {
+        let frame: DistroSnapshot = serde_json::from_str(r#"{
+            "schema":1, "ts_ms":1, "distro":"Ubuntu", "is_root":false,
+            "root_fs":{"total_bytes":1081101176832,"used_bytes":123681554432,"device_bytes":1099511627776},
+            "vm":null, "cgroups":[], "processes":[]
+        }"#).unwrap();
+        let payload = serde_json::to_value(frame).unwrap();
+        assert_eq!(payload["root_fs"]["device_bytes"], 1099511627776_u64);
+        assert_eq!(payload["root_fs"]["used_bytes"], 123681554432_u64);
     }
 
     #[test]

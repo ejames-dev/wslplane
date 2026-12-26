@@ -1,0 +1,24 @@
+name: Linux Collector
+
+on:
+  workflow_call:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+          components: rustfmt
+      - name: Test both collectors and verify the static executable
+        run: python3 agents/linux-agent/verify.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-collector-x64
+          path: agents/linux-agent/bin/wslplane-collector
+          if-no-files-found: error

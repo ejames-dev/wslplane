@@ -51,6 +51,7 @@ export interface DistroSnapshot {
   ts_ms: number;
   distro: string;
   is_root: boolean;
+  root_fs?: { total_bytes: number; used_bytes: number; device_bytes?: number | null } | null;
   vm: VmMetrics | null;
   cgroups: CgroupSummary[];
   processes: Process[];

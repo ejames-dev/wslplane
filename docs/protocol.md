@@ -1,24 +1,28 @@
 # WSLPlane Telemetry & IPC Protocol (Schema v1)
 
 This document defines the versioned NDJSON wire protocol emitted by
-`agents/linux-agent/collector.py` inside running WSL2 distros and the Tauri v2
+the static `wslplane-collector` inside running x64 WSL2 distros and the Tauri v2
 events and commands exposed by the Windows host daemon (`src-tauri/`).
 
 ## 1. Transport & Staging
 
-- `collector.py` is embedded into the Rust host binary via
-  `include_str!("../../agents/linux-agent/collector.py")`.
-- The Windows host never invokes `wsl.exe` unless `vmmemWSL` (or `vmmem`) is
-  already detected in the Windows process table.
-- For each distro returned by `wsl.exe --list --running --quiet`, the host
-  stages `collector.py` atomically to `/tmp/wslplane-collector-v1.py` via stdin
-  pipe (avoiding `/mnt/c` 9P paths so `automount=false` works cleanly) and runs:
+- The Windows host embeds the verified `x86_64-unknown-linux-musl` executable with
+  `include_bytes!`. Python is a test reference only. The host and collector share
+  the measurement types in `shared/telemetry.rs`.
+- The host never invokes `wsl.exe` unless `vmmemWSL` (or `vmmem`) is already
+  detected in the Windows process table.
+- For each distro returned by `wsl.exe --list --running --quiet`, the host pipes
+  the executable to `sh -c` over stdin, with no dependency on Windows mounts.
+  `agents/linux-agent/stage.sh` uses `mktemp`, checks the received byte count,
+  applies mode `0700` and renames the temporary file into place. The host tries
+  root first, falling back to the default user and a separate `-user` path if
+  staging fails. The normal primary launch is:
 
   ```text
-  wsl.exe -d <distro> -u root -- python3 -u /tmp/wslplane-collector-v1.py --interval 1.5
+  wsl.exe -d <distro> -u root --exec /tmp/wslplane-collector-v1 --interval 1.5
   ```
 
-- Secondary distros sharing the same WSL2 utility VM are started with `--no-vm`
+- Secondary distros sharing the same WSL2 utility VM use `--no-vm`
   so `/proc/meminfo` and `/proc/pressure/memory` are collected once per tick.
 - Every `wsl.exe` invocation sets `CREATE_NO_WINDOW` (`0x08000000`) on Windows.
 
@@ -33,6 +37,11 @@ Each line written to stdout is a single JSON object matching `DistroSnapshot` in
   "ts_ms": 1795555740123,
   "distro": "Ubuntu",
   "is_root": true,
+  "root_fs": {
+    "total_bytes": 1081101176832,
+    "used_bytes": 23622320128,
+    "device_bytes": 1099511627776
+  },
   "vm": {
     "cpu_cores": 16,
     "mem_total_kb": 16384000,
@@ -78,10 +87,12 @@ Each line written to stdout is a single JSON object matching `DistroSnapshot` in
 
 ### Field Notes
 
+- `root_fs` is optional and nullable for every distro, including secondary collectors. The collector multiplies the block counts from `statvfs("/")` by `f_frsize`, using `f_blocks - f_bfree` for usage. If available, `device_bytes` reports the size of the root block device from sysfs. Both capacity and filesystem usage are in bytes.
+
 - `reclaimable_cache_kb`: `max(0, Cached - Shmem) + Buffers`. Linux `/proc/meminfo`'s
   `Cached` includes `Shmem` (`tmpfs`/IPC), which `drop_caches` cannot reclaim.
 - `mem_source`: `"pss"` when read from `/proc/<pid>/smaps_rollup`; `"rss_fallback"`
-  when `/proc/<pid>/smaps_rollup` raises `PermissionError` and `/proc/<pid>/statm`
+  when reading `/proc/<pid>/smaps_rollup` is denied and `/proc/<pid>/statm`
   is used instead.
 - `cpu_pct`: `null` on a process's first observed tick; percentage of one logical
   core on subsequent ticks (`delta_ticks / CLK_TCK / dt_sec * 100`).

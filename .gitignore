@@ -4,6 +4,8 @@ node_modules/
 # Build outputs
 dist/
 src-tauri/target/
+agents/linux-agent/target/
+agents/linux-agent/bin/
 .cloudflare/
 
 # Tauri generated schemas

@@ -12,23 +12,18 @@ env:
 
 jobs:
   verify-collector:
-    name: Verify Linux Collector
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Run collector unit tests
-        run: python3 -m unittest discover -s agents/linux-agent -p "test_*.py" -v
-      - name: Smoke test collector --once
-        run: python3 agents/linux-agent/collector.py --once --pretty | head -n 40
+    uses: ./.github/workflows/collector.yml
 
   build-windows:
+    needs: verify-collector
     name: Build Windows Installers & Portable Archive
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-collector-x64
+          path: agents/linux-agent/bin
 
       - name: Verify tag matches package.json, Cargo.toml, and tauri.conf.json
         shell: pwsh
