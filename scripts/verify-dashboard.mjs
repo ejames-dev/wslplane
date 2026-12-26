@@ -16,11 +16,19 @@ async function until(probe, description) {
   }
   throw Error(`Timed out waiting for ${description}`);
 }
+let diagnosis;
 const page = await until(async () => {
   try {
     const res = await fetch('http://127.0.0.1:19222/json/list');
-    return (await res.json()).find(p => p.type === 'page' && /^https?:\/\/tauri\.localhost\//.test(p.url));
-  } catch { return false; }
+    const targets = await res.json();
+    const info = JSON.stringify(targets.map(t => [t.type, t.url.split('?')[0]]));
+    if (info !== diagnosis) console.log('WebView2 targets:', diagnosis = info);
+    return targets.find(p => p.webSocketDebuggerUrl && /^https?:\/\/tauri\.localhost(?:\/|$)/.test(p.url));
+  } catch (err) {
+    const info = String(err.cause?.code || err.message);
+    if (info !== diagnosis) console.log('WebView2 connection:', diagnosis = info);
+    return false;
+  }
 }, 'the packaged WebView2 page');
 const socket = new WebSocket(page.webSocketDebuggerUrl);
 await once(socket, 'open');

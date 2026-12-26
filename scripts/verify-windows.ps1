@@ -8,7 +8,8 @@ $yaml = "$env:LOCALAPPDATA\wslc\settings.yaml"
 if ((Test-Path $ini) -or (Test-Path $yaml) -or (Get-Process wslplane,vmmem,vmmemWSL -ErrorAction Ignore)) {
     throw 'Expected a clean profile and cold VM'
 }
-Write-Host "$Package @ $env:GITHUB_SHA on $env:ImageOS $env:ImageVersion ($([Environment]::OSVersion.Version))"
+if (!$env:PACKAGE_SHA) { $env:PACKAGE_SHA = $env:GITHUB_SHA }
+Write-Host "$Package @ $env:PACKAGE_SHA on $env:ImageOS $env:ImageVersion ($([Environment]::OSVersion.Version))"
 $assets = (Resolve-Path release-assets).Path
 $files = @{}
 foreach ($line in Get-Content "$assets\SHA256SUMS.txt") {
@@ -86,9 +87,12 @@ if (!(Test-Path $exe)) { throw 'Package did not install the binary' }
 Write-Host "Installed $Package"
 $null = Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='wsl.exe' OR ProcessName='wslc.exe'" -SourceIdentifier WslStarts
 try {
+    $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\WSLPlane-WebView2"
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=19222'
     $app = Start-Process -FilePath $exe -PassThru
     Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'main window'
+    Write-Host "Window: $($app.MainWindowTitle)"
+    Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 1 -Property ProductVersion
     node scripts/verify-dashboard.mjs edit
     if ($LASTEXITCODE) { throw 'Dashboard/editor checks failed' }
     Start-Sleep 6

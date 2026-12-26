@@ -3,6 +3,11 @@ name: Release
 on:
   # Manual runs produce test artifacts only, even when run on an existing tag.
   workflow_dispatch:
+    inputs:
+      preview_run:
+        description: Optional Release run ID to recheck a prior manual main build without rebuilding
+        type: string
+        required: false
   push:
     tags: ["v*.*.*"]
 
@@ -14,6 +19,7 @@ env:
 
 jobs:
   verify-collector:
+    if: ${{ !inputs.preview_run }}
     uses: ./.github/workflows/collector.yml
 
   build-windows:
@@ -128,8 +134,11 @@ jobs:
           if-no-files-found: error
 
   verify-packages:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (needs.build-windows.result == 'success' || inputs.preview_run != '') }}
     needs: build-windows
+    permissions:
+      contents: read
+      actions: read
     name: Verify ${{ matrix.package }} on clean Windows x64
     runs-on: windows-latest
     timeout-minutes: 12
@@ -141,9 +150,32 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Validate previous main preview
+        if: inputs.preview_run != ''
+        shell: pwsh
+        id: previous
+        env:
+          RUN_ID: ${{ inputs.preview_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:RUN_ID -notmatch '^[0-9]+$') { throw 'Expected a run ID' }
+          $uri = "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID"
+          $run = gh api $uri | ConvertFrom-Json
+          if ($run.event -ne 'workflow_dispatch' -or $run.head_branch -ne 'main' -or
+              $run.path -ne '.github/workflows/release.yml' -or $run.status -ne 'completed') {
+            throw 'Only completed manual Release runs on main are eligible'
+          }
+          $suffix = $run.head_sha.Substring(0,8)
+          $matchesBuild = @((gh api "$uri/artifacts" | ConvertFrom-Json).artifacts |
+            Where-Object { !$_.expired -and $_.name -match "^wslplane-windows-[0-9.]+-preview-$suffix$" })
+          if ($matchesBuild.Count -ne 1) { throw 'Expected a single Windows preview artifact' }
+          "name=$($matchesBuild[0].name)" >> $env:GITHUB_OUTPUT
+          "PACKAGE_SHA=$($run.head_sha)" >> $env:GITHUB_ENV
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.build-windows.outputs.preview }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.preview_run || github.run_id }}
+          name: ${{ steps.previous.outputs.name || needs.build-windows.outputs.preview }}
           path: release-assets
       - uses: actions/setup-node@v7
         with:
