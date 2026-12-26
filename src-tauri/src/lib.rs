@@ -37,6 +37,9 @@ pub fn run() {
             governor::get_governor,
             governor::set_governor,
             commands::drop_caches,
+            providers::wslc::list_container_sessions,
+            providers::wslc::get_container_snapshot,
+            providers::wslc::container_action,
         ])
         .build(tauri::generate_context!())
         .expect("error while building WSLPlane application");

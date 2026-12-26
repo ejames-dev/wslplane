@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { ActionBar } from "./components/ActionBar";
+import { Containers } from "./components/Containers";
 import { HostMemoryCard } from "./components/HostMemoryCard";
 import { Governor } from "./components/Governor";
 import { MemoryXRayBar } from "./components/MemoryXRayBar";
@@ -169,6 +170,7 @@ export function App() {
         <HostMemoryCard host={host} />
         <Governor preview={!inTauri} host={host} vm={vm} />
 
+        <Containers preview={!inTauri} />
         <DiskUsage preview={!inTauri} host={host} distros={distros} />
         {loading ? (
           <section className="card idle-state">
@@ -180,11 +182,11 @@ export function App() {
             <div className="idle-icon" aria-hidden="true">
               ⏻
             </div>
-            <h2 className="idle-title">WSL2 is stopped — passive watch active</h2>
+            <h2 className="idle-title">Distro VM is stopped — passive watch active</h2>
             <p className="idle-copy">
               <code>vmmemWSL</code> is not running on Windows. WSLPlane will{" "}
               <strong>never</strong> invoke <code>wsl.exe</code> while the VM is stopped, so
-              your system stays cold and zero RAM is allocated to WSL2.
+              the distro VM stays offline. Container sessions are checked separately.
             </p>
             <div className="idle-hints">
               <div className="idle-hint">
