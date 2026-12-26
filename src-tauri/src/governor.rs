@@ -10,6 +10,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 const MAX_AGE: Duration = Duration::from_secs(5);
 const ACK_TIMEOUT: Duration = Duration::from_secs(15);
 const RECOVERY_MARGIN: u8 = 3;
+const MONITOR_ONLY: &str = "Monitoring only. The primary collector has no root control pipe.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +71,7 @@ pub struct Governor {
     // A hold belongs to one uninterrupted stream of qualifying VM samples.
     hold: Option<(String, Instant)>,
     last_vm: Option<Instant>,
+    uncontrolled: Option<String>,
     simulated: bool,
     latched: bool,
     cooldown_until: Option<Instant>,
@@ -159,6 +161,7 @@ impl Governor {
             .last_vm
             .map_or(true, |at| now.duration_since(at) > MAX_AGE)
         {
+            self.uncontrolled = None;
             self.pause("Waiting for fresh VM telemetry.");
         }
         if !fresh(now_ms, host.ts_ms)
@@ -175,10 +178,17 @@ impl Governor {
             self.latched = false;
         }
         if !host.wsl_running || host.running_distros.is_empty() {
+            self.uncontrolled = None;
             self.pause("Waiting for a running WSL distro.");
             return false;
         }
-        if self.pending.is_some() {
+        if self
+            .uncontrolled
+            .as_ref()
+            .is_some_and(|name| host.running_distros.contains(name))
+        {
+            self.pause(MONITOR_ONLY);
+        } else if self.pending.is_some() {
             self.pause("Waiting for the collector to confirm reclaim.");
         } else if let Some(until) = self.cooldown_until.filter(|end| *end > now) {
             self.pause(&format!(
@@ -216,6 +226,7 @@ impl Governor {
                 });
             }
         }
+        self.uncontrolled = None;
         if !self.observe_host(host, now, now_ms) {
             return None;
         }
@@ -289,8 +300,10 @@ pub(crate) async fn observe_uncontrolled(state: &SharedState, sample: &DistroSna
     let governor = &mut guard.governor;
     if sample.vm.is_some() && fresh(crate::watcher::now_ms(), sample.ts_ms) {
         governor.last_vm = Some(Instant::now());
-        governor.pause("Monitoring only. The primary collector has no root control pipe.");
+        governor.uncontrolled = Some(sample.distro.clone());
+        governor.pause(MONITOR_ONLY);
     } else {
+        governor.uncontrolled = None;
         governor.pause("Waiting for fresh VM telemetry.");
     }
 }
@@ -474,7 +487,12 @@ mod tests {
         r.sample.is_root = false;
         state.inner.write().await.governor.rules = r.governor.rules;
         observe_uncontrolled(&state, &r.sample).await;
-        let guard = state.inner.read().await;
+        let mut guard = state.inner.write().await;
+        r.host.host_available_kb = 4_000_000;
+        r.host.ts_ms = r.sample.ts_ms;
+        assert!(!guard
+            .governor
+            .observe_host(&r.host, Instant::now(), r.sample.ts_ms));
         assert!(guard
             .governor
             .status()
