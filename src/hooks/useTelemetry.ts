@@ -82,6 +82,7 @@ function createSampleSnapshot(): TelemetrySnapshot {
         ts_ms: now,
         distro: "Ubuntu",
         is_root: true,
+        root_fs: { total_bytes: 1000 * 1024 ** 3, used_bytes: 22 * 1024 ** 3 },
         vm,
         cgroups: [
           {

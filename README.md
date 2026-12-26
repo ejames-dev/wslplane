@@ -19,7 +19,7 @@
 
 - Automated host-pressure governor rules
 
-- `.vhdx` bloat detection and sparse/compact alerts
+- **Implemented, unreleased** — read-only VHDX storage alerts. [Guide](docs/storage.md)
 
 - **Implemented, unreleased** — static x64 Rust `musl` collector, with Python retained as a test reference
 

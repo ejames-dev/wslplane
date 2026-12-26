@@ -135,6 +135,7 @@ All commands execute strictly in Rust; shell access is never granted to the webv
 
 | Command | Arguments | Returns | Notes |
 | --- | --- | --- | --- |
+| `inspect_vhdx` | none | `DiskScan` | Reads local WSL 2 disk metadata on Windows. [Details](storage.md) |
 | `get_telemetry_state` | none | `TelemetrySnapshot` | Hydrates the UI immediately when the main window is opened or recreated. |
 | `read_config` | `{ file }` | `ConfigDocument` | Reads one Windows configuration file. Missing files return empty text and a null revision. [Details](configuration.md) |
 | `save_config` | `{ file, revision, text }` | `ConfigDocument` | Saves one revision and returns the new baseline. A null revision can only create a file. [Details](configuration.md) |

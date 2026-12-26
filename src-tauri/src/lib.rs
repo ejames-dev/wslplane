@@ -1,5 +1,7 @@
 pub mod commands;
 mod config;
+#[cfg(windows)]
+mod disks;
 pub mod models;
 pub mod providers;
 pub mod state;
@@ -11,7 +13,6 @@ use tauri::{Manager, RunEvent};
 
 /// Built and verified on Linux by agents/linux-agent/verify.py before the host build.
 const COLLECTOR_BINARY: &[u8] = include_bytes!("../../agents/linux-agent/bin/wslplane-collector");
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let shared_state = SharedState::new();
@@ -27,6 +28,8 @@ pub fn run() {
             config::read_config,
             config::save_config,
             commands::get_telemetry_state,
+            #[cfg(windows)]
+            disks::inspect_vhdx,
             commands::kill_process,
             commands::renice_process,
             commands::drop_caches,

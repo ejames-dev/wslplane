@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { ActionBar } from "./components/ActionBar";
 import { HostMemoryCard } from "./components/HostMemoryCard";
 import { MemoryXRayBar } from "./components/MemoryXRayBar";
+import { DiskUsage } from "./components/DiskUsage";
 import { WorkloadTree } from "./components/WorkloadTree";
 import { useTelemetry } from "./hooks/useTelemetry";
 import type { SelectedProcess } from "./types/telemetry";
@@ -166,6 +167,7 @@ export function App() {
       <main className="main-content">
         <HostMemoryCard host={host} />
 
+        <DiskUsage preview={!inTauri} host={host} distros={distros} />
         {loading ? (
           <section className="card idle-state">
             <h2 className="idle-title">Connecting to WSLPlane host daemon…</h2>
