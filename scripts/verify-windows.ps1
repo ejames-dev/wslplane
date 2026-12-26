@@ -105,9 +105,9 @@ $null = Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrac
 try {
     $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\WSLPlane-WebView2"
     $app = Start-Process -FilePath $exe -PassThru
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero } 'main window'
+    Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -ne [IntPtr]::Zero } 'main window'
     Wait-Until { [TrayProbe]::Find($app.Id,'tray_icon_app') -ne [IntPtr]::Zero } 'tray initialization'
-    powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $app.MainWindowHandle.ToInt64() -Edit
+    powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle ([TrayProbe]::Find($app.Id,'Tauri Window').ToInt64()) -Edit
     $editFailed = $LASTEXITCODE -ne 0
     if ($editFailed) { Write-Warning 'Dashboard/editor checks failed; continuing tray checks' }
     Start-Sleep 6
@@ -116,13 +116,13 @@ try {
     if ($tray -eq [IntPtr]::Zero -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
     Start-Sleep 2
     Write-Host "After close: $([TrayProbe]::Windows($app.Id))"
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -eq [IntPtr]::Zero } 'close to tray'
+    Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -eq [IntPtr]::Zero } 'close to tray'
     Start-Sleep 2
     if ($app.HasExited) { throw 'Tray daemon exited' }
     [TrayProbe]::Click($tray,$false)
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero } 'reopen from tray'
+    Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -ne [IntPtr]::Zero } 'reopen from tray'
     if (!$editFailed) {
-        powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $app.MainWindowHandle.ToInt64()
+        powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle ([TrayProbe]::Find($app.Id,'Tauri Window').ToInt64())
         if ($LASTEXITCODE) { throw 'Dashboard did not recover' }
     }
     [TrayProbe]::Click($tray,$true)

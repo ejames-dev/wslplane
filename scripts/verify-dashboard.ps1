@@ -2,7 +2,7 @@
 param([long]$Handle, [switch]$Edit)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable runner required' }
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Handle)
 $scope = [Windows.Automation.TreeScope]::Descendants
 function Find-Control($name, $property = [Windows.Automation.AutomationElement]::NameProperty) {
@@ -16,7 +16,16 @@ function Find-Control($name, $property = [Windows.Automation.AutomationElement]:
 }
 function Click($name) {
     $control = Find-Control $name
-    $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Host "Activating $name ($($control.Current.ControlType.ProgrammaticName))"
+    $pattern = $null
+    if ($control.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } elseif ($control.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Expand()
+    } else {
+        $control.SetFocus()
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    }
     Start-Sleep -Milliseconds 300
 }
 function Editor {
