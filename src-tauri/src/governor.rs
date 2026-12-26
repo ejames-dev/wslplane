@@ -1,7 +1,6 @@
 //! One decision per host-pressure episode, with an independent cooldown.
 //! This module cannot launch WSL. Only the current VM collector gets a request.
 use crate::models::{DistroSnapshot, HostMetrics};
-use crate::providers::is_valid_distro_name;
 use crate::state::SharedState;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -220,8 +219,9 @@ impl Governor {
         if !self.observe_host(host, now, now_ms) {
             return None;
         }
+        // The host binds this name to a running collector. It never enters the request.
         if !sample.is_root
-            || !is_valid_distro_name(&sample.distro)
+            || sample.distro.trim().is_empty()
             || !host.running_distros.contains(&sample.distro)
         {
             self.pause("Waiting for a running distro with a root collector.");
@@ -279,6 +279,19 @@ impl Governor {
         } else {
             None
         }
+    }
+}
+
+/// Fallback telemetry is real, but the default-user launch has no control pipe.
+/// Keep this separate from on_sample so it can never register a reclaim attempt.
+pub(crate) async fn observe_uncontrolled(state: &SharedState, sample: &DistroSnapshot) {
+    let mut guard = state.inner.write().await;
+    let governor = &mut guard.governor;
+    if sample.vm.is_some() && fresh(crate::watcher::now_ms(), sample.ts_ms) {
+        governor.last_vm = Some(Instant::now());
+        governor.pause("Monitoring only. The primary collector has no root control pipe.");
+    } else {
+        governor.pause("Waiting for fresh VM telemetry.");
     }
 }
 
@@ -443,6 +456,31 @@ mod tests {
         let mut r = Replay::new(Mode::Off);
         assert!(r.pressure(0).is_none());
         assert!(r.governor.last.is_none());
+    }
+
+    #[test]
+    fn registered_distro_with_spaces_can_use_its_existing_pipe() {
+        let mut r = Replay::new(Mode::Automatic);
+        r.sample.distro = "My Ubuntu".into();
+        r.host.running_distros = vec![r.sample.distro.clone()];
+        assert_eq!(r.pressure(0).as_deref(), Some("drop-page-cache 110000\n"));
+    }
+
+    #[tokio::test]
+    async fn fallback_reports_missing_pipe_without_a_decision() {
+        let state = SharedState::new();
+        let mut r = Replay::new(Mode::Automatic);
+        r.sample.ts_ms = crate::watcher::now_ms();
+        r.sample.is_root = false;
+        state.inner.write().await.governor.rules = r.governor.rules;
+        observe_uncontrolled(&state, &r.sample).await;
+        let guard = state.inner.read().await;
+        assert!(guard
+            .governor
+            .status()
+            .reason
+            .contains("no root control pipe"));
+        assert!(guard.governor.hold.is_none() && guard.governor.last.is_none());
     }
 
     #[test]
