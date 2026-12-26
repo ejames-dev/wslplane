@@ -200,7 +200,7 @@ async fn run_distro_loop(
         cmd.arg("--no-vm");
     }
 
-    if collect_vm {
+    if collect_vm && use_root {
         cmd.arg("--governor").stdin(Stdio::piped());
     } else {
         cmd.stdin(Stdio::null());

@@ -46,8 +46,10 @@ test("sparse and disk type determine which advice is safe", () => {
   for (const sparse of [true, null]) {
     assert.equal(check({ sparse }).alert, "Review offline compaction.");
   }
-  for (const kind of ["fixed", "differencing"]) assert.equal(check({ kind }).alert, null);
-  assert.match(check({ kind: null, virtual_bytes: null }).alert, /Confirm the disk is dynamic/);
+  for (const kind of ["fixed", "differencing", null]) {
+    assert.equal(check({ kind }).gap, null);
+    assert.equal(check({ kind }).alert, null);
+  }
 });
 
 test("a stopped or different distro cannot supply root usage", () => {

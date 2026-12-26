@@ -6,6 +6,8 @@ Use a disposable Windows profile and test distros. Do not shut down a working WS
 
 After the workflow is on the default branch, open **Actions → Release → Run workflow** and select the revision to test. A manual run builds the NSIS, MSI and portable packages but cannot run the draft-release job. It does not change version numbers, push a tag or publish a release. Download the `wslplane-windows-<version>-preview-<sha>` artifact. The installers retain their normal package names and internal version, so keep the extracted directory separate from release downloads.
 
+Each manual build also downloads the artifact on three fresh GitHub-hosted Windows runners. The jobs verify checksums, install or extract one package each, inspect the real WebView2 dashboard and editor via a temporary debugging port, and drive the native tray callback and Quit menu command. They watch for WSL CLI child processes and verify both settings files survive removal. These tests require an idle runner with no existing settings. They do not simulate a live WSL distro, validate shell icon placement, or cover interactive installer prompts.
+
 From the extracted artifact directory, verify all downloads before running them:
 
 ```powershell

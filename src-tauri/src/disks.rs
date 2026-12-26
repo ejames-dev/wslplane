@@ -293,6 +293,61 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires diskpart and fsutil on a disposable Windows runner"]
+    fn native_dynamic_locked_and_sparse_fixtures() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("test.vhdx");
+        let script = dir.path().join("create.txt");
+        // Create only this temporary file. Never select, mount or format a disk.
+        fs::write(
+            &script,
+            format!(
+                "create vdisk file=\"{}\" maximum=128 type=expandable\r\nexit\r\n",
+                image.display()
+            ),
+        )
+        .unwrap();
+        assert!(Command::new("diskpart.exe")
+            .arg("/s")
+            .arg(script)
+            .status()
+            .unwrap()
+            .success());
+        let mut disk = Disk::default();
+        measure(&mut disk, &image).unwrap();
+        assert_eq!(disk.kind, Some("dynamic"));
+        assert_eq!(disk.virtual_bytes, Some(128 << 20));
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&image)
+            .unwrap();
+        let mut locked = Disk::default();
+        assert!(measure(&mut locked, &image).is_err());
+        assert_eq!(locked.file_bytes, disk.file_bytes);
+        assert_eq!(locked.allocated_bytes, disk.allocated_bytes);
+        assert!(locked.kind.is_none() && locked.virtual_bytes.is_none());
+
+        let sparse = dir.path().join("sparse.vhdx");
+        let file = fs::File::create(&sparse).unwrap();
+        assert!(Command::new("fsutil.exe")
+            .args(["sparse", "setflag"])
+            .arg(&sparse)
+            .status()
+            .unwrap()
+            .success());
+        file.set_len(32 << 20).unwrap();
+        drop(file);
+        let mut disk = Disk::default();
+        assert!(measure(&mut disk, &sparse).is_err()); // not a valid VHDX
+        assert_eq!(disk.sparse, Some(true));
+        assert_eq!(disk.file_bytes, Some(32 << 20));
+        assert!(disk.allocated_bytes.unwrap() < disk.file_bytes.unwrap());
+    }
+
+    #[test]
     #[ignore = "reads current user's WSL registration and file metadata"]
     fn inspect_local_registrations() {
         let report = scan().unwrap();

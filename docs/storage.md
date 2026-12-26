@@ -4,7 +4,7 @@ Expand **VHDX storage** on the dashboard. The dashboard scans the current user's
 
 Compare **Windows allocated** with **Linux root used**. File length can include sparse regions. Virtual capacity describes how large the disk can grow. If Windows locks the VHDX, the panel shows the Linux root device capacity when available and leaves the VHDX type unknown. Stopped distros still show available Windows measurements. The scan never runs a WSL command or attaches a disk.
 
-**Possible bloat** appears when Windows allocation exceeds live Linux root usage by both **4 GiB or more** and **at least 20% of allocation**. Filesystem and VHDX overhead contribute to the gap. Actual savings can be smaller or zero. The panel skips fixed and differencing disks and asks you to verify an unknown type before considering compaction.
+**Possible bloat** appears when Windows allocation exceeds live Linux root usage by both **4 GiB or more** and **at least 20% of allocation**. Filesystem and VHDX overhead contribute to the gap. Actual savings can be smaller or zero. The panel suppresses estimates for fixed, differencing and unknown disk types.
 
 The alert only suggests reviewing sparse mode when the Windows sparse file flag is off. Back up the distro before maintenance. Review Microsoft's [WSL disk space guide](https://learn.microsoft.com/en-us/windows/wsl/disk-space) and [compaction requirements](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact-vdisk). WSLPlane never changes sparse settings, shuts down WSL or compacts disks.
 

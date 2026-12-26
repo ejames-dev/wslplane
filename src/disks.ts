@@ -46,22 +46,14 @@ export function assessDisk(
   const fresh = now >= scannedAt && now - scannedAt <= SCAN_INTERVAL_MS + SAMPLE_MAX_AGE_MS;
   // Neither the virtual capacity nor the logical file length represents occupied space.
   const gap =
-    fresh && root && allocated !== null && Number.isSafeInteger(allocated) && allocated >= 0
+    fresh && disk.kind === "dynamic" && root && allocated !== null && Number.isSafeInteger(allocated) && allocated >= 0
       ? Math.max(0, allocated - root.used_bytes)
       : null;
   let alert = null;
   if (gap !== null && allocated !== null && gap >= 4 * 1024 ** 3 && gap >= allocated * 0.2) {
-    if (disk.kind === "dynamic") {
-      alert =
-        disk.sparse === false
-          ? "Review sparse mode and offline compaction."
-          : "Review offline compaction.";
-    } else if (disk.kind === null) {
-      alert =
-        disk.sparse === false
-          ? "Review sparse mode. Confirm the disk is dynamic before offline compaction."
-          : "Confirm the disk is dynamic before considering offline compaction.";
-    }
+    alert = disk.sparse === false
+      ? "Review sparse mode and offline compaction."
+      : "Review offline compaction.";
   }
   return { running, root, gap, alert };
 }
