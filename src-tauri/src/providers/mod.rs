@@ -1,3 +1,4 @@
+mod targets;
 pub mod wsl_distro;
 
 use crate::models::DistroSnapshot;

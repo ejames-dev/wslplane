@@ -18,8 +18,11 @@ Ship the two merged features together. Do not require `wslc.exe` for the core da
 
 ### 1. Verify the static collector first
 
+Use the [Windows verification guide](windows-verification.md) for test packages and the disposable-profile checklist.
+
 - [x] Compare Rust and Python against a shared Schema v1 fixture and live primary and secondary samples. Cover PSS/RSS fallback, CPU deltas, cgroups, GPU detection and per-distro root usage.
 - [x] Verify static x64 linkage and atomic stdin staging, including a truncated transfer. Pass the verified Linux artifact to Windows builds. [PR CI passed](https://github.com/ejames-dev/wslplane/actions/runs/51968530770), including native Windows host tests.
+- [x] Exercise isolated Python-free Linux roots and `noexec` staging. Test primary selection, failed-primary recovery and stale VM removal separately from live WSL.
 - [ ] On Windows x64, start the packaged app with WSL stopped. Confirm that opening the dashboard, closing to tray and reopening launch neither `wsl.exe` nor `wslc.exe`.
 - [ ] Start a test distro manually with no Python and `automount=false`. Verify live process and memory updates, then stop it and check that stale rows disappear. Confirm staging errors are visible when `/tmp` cannot execute files.
 - [ ] Run two distros. Verify one VM-wide memory sample stream, independent root measurements and automatic handover when the primary distro stops.

@@ -193,15 +193,9 @@ async fn consume_provider_events(
             ProviderEvent::DistroSnapshot(snapshot) => {
                 let updated_host = {
                     let mut guard = state.inner.write().await;
-                    if let Some(ref vm) = snapshot.vm {
-                        guard.vm = Some(vm.clone());
-                        let held = vm.linux_held_kb();
-                        guard.host.recompute_balloon(Some(held));
+                    if !guard.record_sample(&snapshot) {
+                        continue;
                     }
-                    guard
-                        .distros
-                        .insert(snapshot.distro.clone(), snapshot.clone());
-                    guard.last_error = None;
                     guard.host.clone()
                 };
 
@@ -210,15 +204,14 @@ async fn consume_provider_events(
                 tray::update_tray_status(&app, &updated_host);
             }
             ProviderEvent::DistroStopped { distro } => {
-                {
+                let updated_host = {
                     let mut guard = state.inner.write().await;
-                    guard.distros.remove(&distro);
-                    if guard.distros.is_empty() {
-                        guard.vm = None;
-                        guard.host.recompute_balloon(None);
-                    }
-                }
+                    guard.remove_sample(&distro);
+                    guard.host.clone()
+                };
                 let _ = app.emit(EVENT_DISTRO_STOPPED, DistroStoppedPayload { distro });
+                let _ = app.emit(EVENT_HOST_METRICS, &updated_host);
+                tray::update_tray_status(&app, &updated_host);
             }
             ProviderEvent::Error { source, message } => {
                 {
