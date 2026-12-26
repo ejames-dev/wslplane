@@ -23,6 +23,12 @@ Planned.
 
 Planned.
 
-## 5. Static Rust musl collector
+## 5. Static Rust musl collector — implemented, unreleased
 
-Compare output against the Python collector and Schema v1 fixtures before switching the embedded agent.
+- [x] Compare Rust and Python against the same Schema v1 fixture and live primary and secondary snapshots.
+- [x] Preserve PSS/RSS fallback, CPU deltas, cgroups, GPU detection, root storage and the opt-in governor pipe.
+- [x] Verify static x64 linkage and atomic stdin staging, including a truncated transfer.
+- [x] Embed the verified binary in the host and connect Linux verification to Windows CI and release builds.
+- [ ] Verify the packaged Windows app on a running x64 distro without Python, including live updates and secondary collection.
+
+See the [build instructions](../README.md#build-and-verify-the-linux-collector-x64-wsl2-or-linux) and [transport protocol](protocol.md#1-transport--staging).

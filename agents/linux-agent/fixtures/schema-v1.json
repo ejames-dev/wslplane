@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "ts_ms": 10000,
+  "distro": "Fixture",
+  "is_root": true,
+  "root_fs": {"total_bytes": 4096000, "used_bytes": 2662400, "device_bytes": 4194304},
+  "vm": {
+    "cpu_cores": 4,
+    "mem_total_kb": 16384000,
+    "mem_available_kb": 11200000,
+    "app_anon_kb": 2940000,
+    "shmem_kb": 180000,
+    "reclaimable_cache_kb": 1820000,
+    "slab_reclaimable_kb": 210000,
+    "slab_unreclaimable_kb": 145000,
+    "swap_total_kb": 4194304,
+    "swap_used_kb": 12400,
+    "psi_memory": {"some_avg10": 0.25, "full_avg10": 0.0}
+  },
+  "cgroups": [
+    {"path": "/demo", "proc_count": 2, "mem_kb": 4548, "cpu_pct": 25.0, "gpu_active": true}
+  ],
+  "processes": [
+    {
+      "pid": 42, "ppid": 1, "name": "Web (1)", "cmdline": "web --test", "cgroup": "/demo",
+      "mem_kb": 2500, "mem_source": "pss", "private_dirty_kb": 1800, "swap_pss_kb": 64,
+      "cpu_pct": 25.0, "gpu_active": true
+    },
+    {
+      "pid": 43, "ppid": 42, "name": "worker", "cmdline": "worker", "cgroup": "/demo",
+      "mem_kb": 2048, "mem_source": "pss", "private_dirty_kb": 0, "swap_pss_kb": 0,
+      "cpu_pct": null, "gpu_active": false
+    }
+  ]
+}

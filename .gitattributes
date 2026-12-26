@@ -1,0 +1,2 @@
+# Embedded verbatim in a Windows build and executed by Linux sh.
+agents/linux-agent/stage.sh text eol=lf

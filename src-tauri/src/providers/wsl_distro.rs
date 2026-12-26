@@ -1,7 +1,7 @@
 use crate::models::DistroSnapshot;
 use crate::providers::{wsl_command, ProviderEvent, WorkloadProvider};
 use crate::state::{ActiveCollector, SharedState};
-use crate::COLLECTOR_SCRIPT;
+use crate::COLLECTOR_BINARY;
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -9,9 +9,16 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
-pub const STAGED_COLLECTOR_PATH: &str = "/tmp/wslplane-collector-v1.py";
 const DEFAULT_INTERVAL_SECS: &str = "1.5";
-const STAGE_SHELL_CMD: &str = "umask 077 && rm -f /tmp/wslplane-collector-v1.py.tmp && cat > /tmp/wslplane-collector-v1.py.tmp && chmod 700 /tmp/wslplane-collector-v1.py.tmp && mv -f /tmp/wslplane-collector-v1.py.tmp /tmp/wslplane-collector-v1.py";
+const STAGE_SHELL_CMD: &str = include_str!("../../../agents/linux-agent/stage.sh");
+
+fn staged_path(as_root: bool) -> &'static str {
+    if as_root {
+        "/tmp/wslplane-collector-v1"
+    } else {
+        "/tmp/wslplane-collector-v1-user"
+    }
+}
 
 pub struct WslDistroProvider {
     state: SharedState,
@@ -129,7 +136,7 @@ impl WorkloadProvider for WslDistroProvider {
     }
 }
 
-/// Stages embedded `collector.py` into `/tmp/wslplane-collector-v1.py` via stdin.
+/// Stage the embedded Linux executable atomically via stdin.
 /// Tries `-u root` first for accurate PSS via `/proc/<pid>/smaps_rollup` and
 /// `/proc/<pid>/fd` GPU detection, falling back to the distro's default user.
 async fn stage_collector(distro: &str) -> Result<bool, String> {
@@ -150,10 +157,13 @@ async fn stage_collector_as(distro: &str, as_root: bool) -> Result<(), String> {
     if as_root {
         cmd.arg("-u").arg("root");
     }
-    cmd.arg("--")
+    cmd.arg("--exec")
         .arg("sh")
         .arg("-c")
         .arg(STAGE_SHELL_CMD)
+        .arg("wslplane-stage")
+        .arg(staged_path(as_root))
+        .arg(COLLECTOR_BINARY.len().to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -165,9 +175,9 @@ async fn stage_collector_as(distro: &str, as_root: bool) -> Result<(), String> {
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin
-            .write_all(COLLECTOR_SCRIPT.as_bytes())
+            .write_all(COLLECTOR_BINARY)
             .await
-            .map_err(|e| format!("failed to pipe collector.py to stdin: {e}"))?;
+            .map_err(|e| format!("failed to pipe collector to stdin: {e}"))?;
         stdin
             .shutdown()
             .await
@@ -215,10 +225,8 @@ async fn run_distro_loop(
     if use_root {
         cmd.arg("-u").arg("root");
     }
-    cmd.arg("--")
-        .arg("python3")
-        .arg("-u")
-        .arg(STAGED_COLLECTOR_PATH)
+    cmd.arg("--exec")
+        .arg(staged_path(use_root))
         .arg("--interval")
         .arg(DEFAULT_INTERVAL_SECS);
     if !collect_vm {

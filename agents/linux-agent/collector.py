@@ -56,6 +56,32 @@ def read_psi_memory() -> dict[str, float] | None:
         return None
 
 
+def root_filesystem() -> dict[str, int] | None:
+    """Measure this distro's root, including when another distro reports VM RAM."""
+    try:
+        fs = os.statvfs("/")
+    except OSError:
+        return None
+    if fs.f_frsize <= 0 or fs.f_blocks <= 0 or not 0 <= fs.f_bfree <= fs.f_blocks:
+        return None
+    result = {
+        "total_bytes": fs.f_blocks * fs.f_frsize,
+        # Reserved but free blocks are not used space.
+        "used_bytes": (fs.f_blocks - fs.f_bfree) * fs.f_frsize,
+    }
+    # Windows may lock the VHDX while running. Report the Linux root device
+    # separately from its filesystem size. sysfs counts 512-byte sectors.
+    try:
+        dev = os.stat("/").st_dev
+        with open(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}/size", encoding="ascii") as f:
+            capacity = int(f.read()) * 512
+        if capacity >= result["total_bytes"]:
+            result["device_bytes"] = capacity
+    except (OSError, ValueError):
+        pass
+    return result
+
+
 def collect_vm_metrics() -> dict[str, Any]:
     m = read_meminfo()
     cached = m.get("Cached", 0)
@@ -311,6 +337,7 @@ def main() -> int:
                 "ts_ms": int(time.time() * 1000),
                 "distro": distro,
                 "is_root": is_root,
+                "root_fs": root_filesystem(),
                 "vm": None if args.no_vm else collect_vm_metrics(),
                 "cgroups": cgroups,
                 "processes": processes,

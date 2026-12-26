@@ -21,13 +21,14 @@
 
 - `.vhdx` bloat detection and sparse/compact alerts
 
-- Compiling `linux-agent` into a static Rust `musl` binary
+- **Implemented, unreleased** — static x64 Rust `musl` collector, with Python retained as a test reference
 
 ## Architecture
 
 ```text
 wslplane/
-├── agents/linux-agent/collector.py   # Zero-dep Python /proc NDJSON collector
+├── agents/linux-agent/               # Rust /proc collector, Python reference and parity tests
+├── shared/telemetry.rs               # Schema v1 measurements used by both Rust binaries
 ├── docs/protocol.md                  # Schema v1 contract + Tauri event payloads
 ├── src/                              # React + TypeScript frontend (Vite)
 └── src-tauri/                        # Tauri v2 Rust host daemon
@@ -36,7 +37,7 @@ wslplane/
 Key design choices:
 
 1. **Tauri v2 `lib.rs` + `capabilities/` split:** All `wsl.exe` orchestration stays strictly inside Rust (`providers/wsl_distro.rs` and `commands.rs`). No shell execution permission is exposed to the webview.
-2. **Embedded collector staging:** `collector.py` is embedded with `include_str!("../../agents/linux-agent/collector.py")` and staged once into `/tmp/wslplane-collector-v1.py` over stdin—no `/mnt/c` 9P paths required, so `automount=false` works out of the box.
+2. **Embedded collector staging:** The host embeds a static Linux x64 executable and stages it over stdin inside each running distro. No Python, shared libraries or `/mnt/c` mount is required at runtime. Staging uses `sh`, standard file utilities and an executable `/tmp`.
 3. **Windowless `wsl.exe` calls:** Every Windows `wsl.exe` invocation sets `CREATE_NO_WINDOW` (`0x08000000`).
 4. **Extensible provider trait:** `src-tauri/src/providers/mod.rs` defines `WorkloadProvider` so v0.2 `wslc` support plugs in alongside `wsl_distro.rs`.
 
@@ -58,12 +59,16 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 ## Development
 
-### Test the Linux Collector (inside WSL2 / Linux)
+### Build and verify the Linux collector (x64 WSL2 or Linux)
+
+Before building the Windows host, run these commands **in the same checkout** using stable Rust with rustfmt, Python 3.10+, a C linker and `readelf` (binutils):
 
 ```bash
-python3 agents/linux-agent/collector.py --once --pretty
-python3 -m unittest discover -s agents/linux-agent -p "test_*.py"
+rustup target add x86_64-unknown-linux-musl
+python3 agents/linux-agent/verify.py
 ```
+
+This runs the Python and Rust fixture tests, checks static linkage, exercises stdin staging, and compares live primary and secondary samples. It writes the verified binary to `agents/linux-agent/bin/wslplane-collector` (ignored by Git). Rerun after collector or shared schema changes. CI and release builds transfer this file from Linux to Windows as the `linux-collector-x64` artifact. On a Windows-only development machine, extract that artifact from a trusted build of the same revision into `agents/linux-agent/bin/`.
 
 ### Run the Frontend
 
@@ -79,7 +84,7 @@ When opened in a regular browser outside Tauri, WSLPlane runs in preview mode an
 
 ### Build the Windows Desktop App (Tauri v2)
 
-On Windows with Rust (`msvc`), Node.js 20+, and WebView2 installed:
+With the verified collector in place, use Windows x64 with Rust (`msvc`), Visual Studio C++ build tools and the Windows SDK, Node.js 22.6+, and WebView2:
 
 ```bash
 npm install
