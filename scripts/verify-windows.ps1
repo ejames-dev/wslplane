@@ -88,13 +88,20 @@ Write-Host "Installed $Package"
 $null = Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='wsl.exe' OR ProcessName='wslc.exe'" -SourceIdentifier WslStarts
 try {
     $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\WSLPlane-WebView2"
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=19222'
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
     $app = Start-Process -FilePath $exe -PassThru
     Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'main window'
     Write-Host "Window: $($app.MainWindowTitle)"
-    Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 1 -Property ProductVersion
+    Start-Sleep 4
+    $app.Refresh()
+    Write-Host "Alive: $(!$app.HasExited); exit code: $($app.ExitCode); tray HWND: $([TrayProbe]::Find($app.Id,'tray_icon_app'))"
+    $wv = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($app.Id)")
+    Write-Host "WebView2 child count: $($wv.Count); browser flag: $([bool]($wv.CommandLine -match 'remote-debugging-port=9222')); profile: $(Test-Path $env:WEBVIEW2_USER_DATA_FOLDER)"
+    Get-NetTCPConnection -State Listen -LocalPort 9222 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Listener: $($_.LocalAddress)" }
+    if ($app.HasExited) { throw 'WSLPlane exited before dashboard checks' }
     node scripts/verify-dashboard.mjs edit
-    if ($LASTEXITCODE) { throw 'Dashboard/editor checks failed' }
+    $editFailed = $LASTEXITCODE -ne 0
+    if ($editFailed) { Write-Warning 'Dashboard/editor checks failed; continuing tray checks' }
     Start-Sleep 6
     $tray = [TrayProbe]::Find($app.Id,'tray_icon_app')
     if (!$tray -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
@@ -103,8 +110,10 @@ try {
     if ($app.HasExited) { throw 'Tray daemon exited' }
     [TrayProbe]::Click($tray,$false)
     Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'reopen from tray'
-    node scripts/verify-dashboard.mjs reopen
-    if ($LASTEXITCODE) { throw 'Dashboard did not recover' }
+    if (!$editFailed) {
+        node scripts/verify-dashboard.mjs reopen
+        if ($LASTEXITCODE) { throw 'Dashboard did not recover' }
+    }
     [TrayProbe]::Click($tray,$true)
     Wait-Until { [TrayProbe]::Quit($app.Id,$tray) } 'native Quit menu item'
     if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Quit failed' }
@@ -112,10 +121,11 @@ try {
     if (Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | Where-Object { $_.SourceEventArgs.NewEvent.ParentProcessID -eq $app.Id }) {
         throw 'Cold app launched WSL CLI'
     }
-    Write-Host 'Idle launch, close, tray reopen, Quit and cold-VM checks passed'
+    Write-Host 'Window launch, close, tray reopen, Quit and cold-VM checks passed'
 } finally {
     Unregister-Event -SourceIdentifier WslStarts
 }
+if (!(Test-Path $ini)) { Set-Content $ini '# keep' -NoNewline }
 $null = New-Item -ItemType Directory -Path (Split-Path $yaml) -Force
 Set-Content $yaml '# keep' -NoNewline
 $before = (Get-FileHash $ini,$yaml).Hash -join ':'
@@ -127,3 +137,4 @@ switch ($Package) {
 Wait-Until { !(Test-Path $exe) } 'remove application'
 if ($before -ne ((Get-FileHash $ini,$yaml).Hash -join ':')) { throw 'User configuration changed' }
 Write-Host 'Removed application; both user configurations preserved'
+if ($editFailed) { throw 'Dashboard/editor checks failed' }

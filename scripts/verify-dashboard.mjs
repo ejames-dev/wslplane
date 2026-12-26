@@ -19,7 +19,7 @@ async function until(probe, description) {
 let diagnosis;
 const page = await until(async () => {
   try {
-    const res = await fetch('http://127.0.0.1:19222/json/list');
+    const res = await fetch('http://localhost:9222/json/list');
     const targets = await res.json();
     const info = JSON.stringify(targets.map(t => [t.type, t.url.split('?')[0]]));
     if (info !== diagnosis) console.log('WebView2 targets:', diagnosis = info);
