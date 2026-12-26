@@ -37,6 +37,7 @@ impl ActiveCollector {
 
 #[derive(Default)]
 pub struct AppState {
+    pub governor: crate::governor::Governor,
     pub host: HostMetrics,
     pub distros: HashMap<String, DistroSnapshot>,
     pub vm: Option<VmMetrics>,
@@ -51,6 +52,37 @@ impl AppState {
             distros: self.distros.clone(),
             vm: self.vm.clone(),
             last_error: self.last_error.clone(),
+        }
+    }
+
+    /// Ignore late frames from a stopped distro or a superseded secondary.
+    pub fn record_sample(&mut self, sample: &DistroSnapshot) -> bool {
+        let Some(active) = self.active_collectors.get(&sample.distro) else {
+            return false;
+        };
+        if active.collect_vm != sample.vm.is_some() {
+            return false;
+        }
+        if let Some(vm) = &sample.vm {
+            self.vm = Some(vm.clone());
+            self.host.recompute_balloon(Some(vm.linux_held_kb()));
+        }
+        self.distros.insert(sample.distro.clone(), sample.clone());
+        // A working neighbour is not evidence that this distro recovered.
+        if let Some(message) = &self.last_error {
+            if !message.starts_with("wsl_distro:")
+                || message.starts_with(&format!("wsl_distro:{}: ", sample.distro))
+            {
+                self.last_error = None;
+            }
+        }
+        true
+    }
+
+    pub fn remove_sample(&mut self, distro: &str) {
+        if self.distros.remove(distro).is_some_and(|s| s.vm.is_some()) {
+            self.vm = None;
+            self.host.recompute_balloon(None);
         }
     }
 
@@ -92,5 +124,65 @@ impl SharedState {
 impl Default for SharedState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn collector(primary: bool) -> ActiveCollector {
+        let (tx, rx) = oneshot::channel();
+        ActiveCollector::new(
+            primary,
+            tx,
+            tokio::spawn(async move {
+                let _ = rx.await;
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn handover_drops_stale_vm_data_but_keeps_secondary_processes() {
+        let mut state = AppState::default();
+        state.host.wsl_running = true;
+        let primary: DistroSnapshot = serde_json::from_str(include_str!(
+            "../../agents/linux-agent/fixtures/schema-v1.json"
+        ))
+        .unwrap();
+        let mut secondary = primary.clone();
+        secondary.distro = "Other".into();
+        secondary.vm = None;
+        state
+            .active_collectors
+            .insert(primary.distro.clone(), collector(true));
+        state
+            .active_collectors
+            .insert(secondary.distro.clone(), collector(false));
+        assert!(state.record_sample(&primary));
+        assert!(state.record_sample(&secondary));
+        assert!(state.host.linux_held_kb.is_some());
+        state
+            .active_collectors
+            .remove(&primary.distro)
+            .unwrap()
+            .stop();
+        state.remove_sample(&primary.distro);
+        assert!(!state.record_sample(&primary));
+        assert_eq!(state.vm, None);
+        assert_eq!(state.host.linux_held_kb, None);
+        assert_eq!(state.distros["Other"], secondary);
+
+        state.active_collectors.get_mut("Other").unwrap().collect_vm = true;
+        assert!(!state.record_sample(&secondary));
+        secondary.vm = primary.vm;
+        state.last_error = Some("wsl_distro:Fixture: noexec".into());
+        assert!(state.record_sample(&secondary));
+        assert!(state.last_error.is_some());
+        assert!(state.vm.is_some());
+        state.last_error = Some("wsl_distro:Other: noexec".into());
+        assert!(state.record_sample(&secondary));
+        assert!(state.last_error.is_none());
+        state.stop_all_collectors();
     }
 }

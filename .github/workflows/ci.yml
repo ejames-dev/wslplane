@@ -52,6 +52,9 @@ jobs:
       - name: Run Rust unit tests
         working-directory: src-tauri
         run: cargo test --locked
+      - name: Exercise native dynamic, locked and sparse disk fixtures
+        working-directory: src-tauri
+        run: cargo test --locked --lib native_dynamic_locked_and_sparse_fixtures -- --ignored --nocapture
       - name: Check Windows Tauri binary
         working-directory: src-tauri
         run: cargo check --locked --all-targets

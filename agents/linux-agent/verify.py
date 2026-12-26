@@ -96,7 +96,8 @@ def main():
         command = ["sh", "-c", Path("stage.sh").read_text(), "wslplane-stage", staged, str(len(data))]
         subprocess.run(command, input=data, check=True)
         assert staged.stat().st_mode & 0o777 == 0o700
-        assert subprocess.run(command, input=data[:32]).returncode != 0
+        truncated = subprocess.run(command, input=data[:32], capture_output=True)
+        assert truncated.returncode != 0 and b"Incomplete collector transfer" in truncated.stderr
         assert staged.read_bytes() == data and list(staged.parent.iterdir()) == [staged]
         compare(staged)
         check_stream(staged)

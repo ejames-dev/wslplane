@@ -1,17 +1,20 @@
 pub mod commands;
 mod config;
+#[cfg(windows)]
+mod disks;
 pub mod models;
 pub mod providers;
 pub mod state;
 pub mod tray;
 pub mod watcher;
 
+pub mod governor;
+
 use state::SharedState;
 use tauri::{Manager, RunEvent};
 
 /// Built and verified on Linux by agents/linux-agent/verify.py before the host build.
 const COLLECTOR_BINARY: &[u8] = include_bytes!("../../agents/linux-agent/bin/wslplane-collector");
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let shared_state = SharedState::new();
@@ -27,9 +30,16 @@ pub fn run() {
             config::read_config,
             config::save_config,
             commands::get_telemetry_state,
+            #[cfg(windows)]
+            disks::inspect_vhdx,
             commands::kill_process,
             commands::renice_process,
+            governor::get_governor,
+            governor::set_governor,
             commands::drop_caches,
+            providers::wslc::list_container_sessions,
+            providers::wslc::get_container_snapshot,
+            providers::wslc::container_action,
         ])
         .build(tauri::generate_context!())
         .expect("error while building WSLPlane application");

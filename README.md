@@ -13,13 +13,13 @@
 
 ### [Roadmap](docs/roadmap.md) (v0.2.0 / v0.3.0)
 
-- `wslc` container events, stats, logs, and lifecycle controls (plugs into `src-tauri/src/providers/mod.rs`)
+- **In progress, unreleased** — `wslc` container events, stats, logs, and lifecycle controls. [Guide](docs/containers.md)
 
 - **Implemented, unreleased** — side-by-side editor for `.wslconfig` and `wslc/settings.yaml`. [Guide](docs/configuration.md)
 
-- Automated host-pressure governor rules
+- **Implemented, unreleased** — opt-in host-pressure governor with a dry run. [Guide](docs/governor.md)
 
-- `.vhdx` bloat detection and sparse/compact alerts
+- **Implemented, unreleased** — read-only VHDX storage alerts. [Guide](docs/storage.md)
 
 - **Implemented, unreleased** — static x64 Rust `musl` collector, with Python retained as a test reference
 
@@ -39,7 +39,7 @@ Key design choices:
 1. **Tauri v2 `lib.rs` + `capabilities/` split:** All `wsl.exe` orchestration stays strictly inside Rust (`providers/wsl_distro.rs` and `commands.rs`). No shell execution permission is exposed to the webview.
 2. **Embedded collector staging:** The host embeds a static Linux x64 executable and stages it over stdin inside each running distro. No Python, shared libraries or `/mnt/c` mount is required at runtime. Staging uses `sh`, standard file utilities and an executable `/tmp`.
 3. **Windowless `wsl.exe` calls:** Every Windows `wsl.exe` invocation sets `CREATE_NO_WINDOW` (`0x08000000`).
-4. **Extensible provider trait:** `src-tauri/src/providers/mod.rs` defines `WorkloadProvider` so v0.2 `wslc` support plugs in alongside `wsl_distro.rs`.
+4. **Workload providers:** `WorkloadProvider` manages background distro collectors. The `wslc` provider queries existing container sessions on demand while the container panel is open.
 
 ## Download
 

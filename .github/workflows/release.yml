@@ -1,6 +1,8 @@
 name: Release
 
 on:
+  # Manual runs produce test artifacts only, even when run on an existing tag.
+  workflow_dispatch:
   push:
     tags: ["v*.*.*"]
 
@@ -17,6 +19,8 @@ jobs:
   build-windows:
     needs: verify-collector
     name: Build Windows Installers & Portable Archive
+    outputs:
+      preview: ${{ steps.label.outputs.preview }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -25,7 +29,8 @@ jobs:
           name: linux-collector-x64
           path: agents/linux-agent/bin
 
-      - name: Verify tag matches package.json, Cargo.toml, and tauri.conf.json
+      - name: Verify package versions and select the artifact label
+        id: label
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
@@ -33,11 +38,18 @@ jobs:
           $tauriVer = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $cargoVer = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
 
-          Write-Host "Tag: $tag | package.json: $pkgVer | tauri.conf.json: $tauriVer | Cargo.toml: $cargoVer"
-          if ("v$pkgVer" -ne $tag -or "v$tauriVer" -ne $tag -or "v$cargoVer" -ne $tag) {
-            Write-Error "Tag $tag does not match versions across package.json ($pkgVer), tauri.conf.json ($tauriVer), and Cargo.toml ($cargoVer)"
-            exit 1
+          if ($pkgVer -ne $tauriVer -or $pkgVer -ne $cargoVer) {
+            throw "Version mismatch: package.json ($pkgVer), tauri.conf.json ($tauriVer), Cargo.toml ($cargoVer)"
           }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $label = "$pkgVer-preview-$($env:GITHUB_SHA.Substring(0, 8))"
+          } elseif ($tag -eq "v$pkgVer") {
+            $label = $pkgVer
+          } else {
+            throw "Tag $tag does not match v$pkgVer"
+          }
+          "PACKAGE_LABEL=$label" >> $env:GITHUB_ENV
+          "preview=wslplane-windows-$label" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-node@v7
         with:
@@ -56,6 +68,9 @@ jobs:
       - name: Typecheck frontend
         run: npm run typecheck
 
+      - name: Run frontend tests
+        run: npm test
+
       - name: Run Rust unit tests
         working-directory: src-tauri
         run: cargo test --locked
@@ -68,7 +83,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          $ver = $env:PACKAGE_LABEL
           $outDir = "release-assets"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
@@ -89,7 +104,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$stage/docs" | Out-Null
           Copy-Item $exePath -Destination "$stage/wslplane.exe"
           Copy-Item "README.md", "LICENSE", "CHANGELOG.md" -Destination $stage
-          Copy-Item "docs/protocol.md" -Destination "$stage/docs/protocol.md"
+          Copy-Item "docs/*.md" -Destination "$stage/docs"
           Compress-Archive -Path $stage -DestinationPath "$outDir/${stage}.zip" -Force
           Remove-Item -Recurse -Force $stage
 
@@ -108,11 +123,37 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: wslplane-windows-assets
+          name: ${{ github.event_name == 'workflow_dispatch' && format('wslplane-windows-{0}', env.PACKAGE_LABEL) || 'wslplane-windows-assets' }}
           path: release-assets/*
           if-no-files-found: error
 
+  verify-packages:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build-windows
+    name: Verify ${{ matrix.package }} on clean Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [portable, nsis, msi]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build-windows.outputs.preview }}
+          path: release-assets
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Verify checksums, installation, idle dashboard, editor, tray and removal
+        shell: pwsh
+        run: ./scripts/verify-windows.ps1 -Package ${{ matrix.package }}
+
   release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     name: Create Draft GitHub Release
     needs: [verify-collector, build-windows]
     runs-on: ubuntu-latest

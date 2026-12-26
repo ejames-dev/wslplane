@@ -29,7 +29,7 @@ impl WslDistroProvider {
         Self { state }
     }
 
-    async fn spawn_distro_collector(
+    fn spawn_distro_collector(
         &self,
         distro: String,
         collect_vm: bool,
@@ -37,10 +37,10 @@ impl WslDistroProvider {
     ) -> ActiveCollector {
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let state = self.state.clone();
-        let distro_name = distro.clone();
-
         let task = tokio::spawn(async move {
-            run_distro_loop(distro_name, collect_vm, state, tx, stop_rx).await;
+            run_distro_loop(distro.clone(), state, collect_vm, tx.clone(), stop_rx).await;
+            // A failed promotion must also remove the old secondary snapshot.
+            let _ = tx.send(ProviderEvent::DistroStopped { distro });
         });
 
         ActiveCollector::new(collect_vm, stop_tx, task)
@@ -58,73 +58,41 @@ impl WorkloadProvider for WslDistroProvider {
         tx: mpsc::UnboundedSender<ProviderEvent>,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let desired: HashSet<String> = running_distros.iter().cloned().collect();
-
-            // Stop collectors for distros that are no longer running and prune finished tasks.
-            let stopped_distros = {
-                let mut guard = self.state.inner.write().await;
-                let existing_keys: Vec<String> = guard.active_collectors.keys().cloned().collect();
-                let mut removed = Vec::new();
-                for distro in existing_keys {
-                    let is_gone = !desired.contains(&distro);
-                    let is_finished = guard
-                        .active_collectors
-                        .get(&distro)
-                        .map(ActiveCollector::is_finished)
-                        .unwrap_or(true);
-                    if is_gone || is_finished {
-                        if let Some(handle) = guard.active_collectors.remove(&distro) {
-                            handle.stop();
-                        }
-                        if is_gone {
-                            removed.push(distro);
-                        }
-                    }
+            // This poll owns the registry. A terminating task must never remove
+            // the replacement that has already taken its place.
+            let mut guard = self.state.inner.write().await;
+            let active = &mut guard.active_collectors;
+            let desired: HashSet<_> = running_distros.iter().collect();
+            let retired: Vec<_> = active
+                .iter()
+                .filter(|(name, handle)| !desired.contains(name) || handle.is_finished())
+                .map(|(name, _)| name.clone())
+                .collect();
+            for distro in retired {
+                if let Some(old) = active.remove(&distro) {
+                    old.stop();
                 }
-                removed
-            };
-
-            for distro in stopped_distros {
-                let _ = tx.send(ProviderEvent::DistroStopped { distro });
-            }
-
-            // Ensure exactly one running collector collects VM-wide /proc/meminfo & PSI metrics.
-            let mut has_vm_collector = {
-                let guard = self.state.inner.read().await;
-                guard.active_collectors.values().any(|c| c.collect_vm)
-            };
-
-            // If all existing collectors were secondary (--no-vm) because the primary distro
-            // stopped, recycle the first remaining distro so VM telemetry resumes seamlessly.
-            if !has_vm_collector && !running_distros.is_empty() {
-                let mut guard = self.state.inner.write().await;
-                if let Some(first) = running_distros.first() {
-                    if let Some(old) = guard.active_collectors.remove(first) {
-                        old.stop();
-                    }
+                if !desired.contains(&distro) {
+                    let _ = tx.send(ProviderEvent::DistroStopped { distro });
                 }
             }
 
-            // Spawn collectors for newly discovered running distros.
+            let primary = super::targets::primary(running_distros, |name| {
+                active.get(name).map(|handle| handle.collect_vm)
+            });
             for distro in running_distros {
-                let already_active = {
-                    let guard = self.state.inner.read().await;
-                    guard.active_collectors.contains_key(distro)
-                };
-                if already_active {
+                let collect_vm = Some(distro.as_str()) == primary;
+                if active
+                    .get(distro)
+                    .is_some_and(|handle| handle.collect_vm == collect_vm)
+                {
                     continue;
                 }
-
-                let collect_vm = !has_vm_collector;
-                let handle = self
-                    .spawn_distro_collector(distro.clone(), collect_vm, tx.clone())
-                    .await;
-
-                let mut guard = self.state.inner.write().await;
-                guard.active_collectors.insert(distro.clone(), handle);
-                if collect_vm {
-                    has_vm_collector = true;
+                if let Some(old) = active.remove(distro) {
+                    old.stop();
                 }
+                let handle = self.spawn_distro_collector(distro.clone(), collect_vm, tx.clone());
+                active.insert(distro.clone(), handle);
             }
         })
     }
@@ -203,8 +171,8 @@ async fn stage_collector_as(distro: &str, as_root: bool) -> Result<(), String> {
 
 async fn run_distro_loop(
     distro: String,
-    collect_vm: bool,
     state: SharedState,
+    collect_vm: bool,
     tx: mpsc::UnboundedSender<ProviderEvent>,
     mut stop_rx: oneshot::Receiver<()>,
 ) {
@@ -215,7 +183,6 @@ async fn run_distro_loop(
                 source: format!("wsl_distro:{distro}"),
                 message,
             });
-            cleanup_collector_entry(&state, &distro).await;
             return;
         }
     };
@@ -233,8 +200,12 @@ async fn run_distro_loop(
         cmd.arg("--no-vm");
     }
 
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
+    if collect_vm && use_root {
+        cmd.arg("--governor").stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
@@ -245,7 +216,6 @@ async fn run_distro_loop(
                 source: format!("wsl_distro:{distro}"),
                 message: format!("Failed to launch collector in {distro}: {err}"),
             });
-            cleanup_collector_entry(&state, &distro).await;
             return;
         }
     };
@@ -254,7 +224,6 @@ async fn run_distro_loop(
         Some(out) => out,
         None => {
             let _ = child.kill().await;
-            cleanup_collector_entry(&state, &distro).await;
             return;
         }
     };
@@ -287,10 +256,14 @@ async fn run_distro_loop(
                                     });
                                     continue;
                                 }
-                                if snapshot.distro.is_empty() || snapshot.distro == "unknown" {
-                                    snapshot.distro = distro.clone();
+                                // Only the host-selected primary has the control pipe.
+                                snapshot.distro = distro.clone();
+                                if !collect_vm {
+                                    snapshot.vm = None;
+                                } else if let Some(pipe) = child.stdin.as_mut() {
+                                    crate::governor::process_sample(&state, &snapshot, pipe).await;
                                 }
-                                let _ = tx.send(ProviderEvent::DistroSnapshot(snapshot));
+                                let _ = tx.send(ProviderEvent::DistroSnapshot(Box::new(snapshot)));
                             }
                             Err(err) => {
                                 let _ = tx.send(ProviderEvent::Error {
@@ -320,7 +293,7 @@ async fn run_distro_loop(
         }
         let status = child.wait().await.ok();
         let trimmed_err = stderr_buf.trim();
-        if !trimmed_err.is_empty() {
+        if !trimmed_err.is_empty() || !status.is_some_and(|s| s.success()) {
             let _ = tx.send(ProviderEvent::Error {
                 source: format!("wsl_distro:{distro}"),
                 message: format!(
@@ -331,12 +304,5 @@ async fn run_distro_loop(
                 ),
             });
         }
-        cleanup_collector_entry(&state, &distro).await;
-        let _ = tx.send(ProviderEvent::DistroStopped { distro });
     }
-}
-
-async fn cleanup_collector_entry(state: &SharedState, distro: &str) {
-    let mut guard = state.inner.write().await;
-    guard.active_collectors.remove(distro);
 }

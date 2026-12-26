@@ -19,10 +19,10 @@ events and commands exposed by the Windows host daemon (`src-tauri/`).
   staging fails. The normal primary launch is:
 
   ```text
-  wsl.exe -d <distro> -u root --exec /tmp/wslplane-collector-v1 --interval 1.5
+  wsl.exe -d <distro> -u root --exec /tmp/wslplane-collector-v1 --interval 1.5 --governor
   ```
 
-- Secondary distros sharing the same WSL2 utility VM use `--no-vm`
+- Secondary distros sharing the same WSL2 utility VM use `--no-vm` in place of `--governor`
   so `/proc/meminfo` and `/proc/pressure/memory` are collected once per tick.
 - Every `wsl.exe` invocation sets `CREATE_NO_WINDOW` (`0x08000000`) on Windows.
 
@@ -135,9 +135,15 @@ All commands execute strictly in Rust; shell access is never granted to the webv
 
 | Command | Arguments | Returns | Notes |
 | --- | --- | --- | --- |
+| `inspect_vhdx` | none | `DiskScan` | Reads local WSL 2 disk metadata on Windows. [Details](storage.md) |
 | `get_telemetry_state` | none | `TelemetrySnapshot` | Hydrates the UI immediately when the main window is opened or recreated. |
 | `read_config` | `{ file }` | `ConfigDocument` | Reads one Windows configuration file. Missing files return empty text and a null revision. [Details](configuration.md) |
 | `save_config` | `{ file, revision, text }` | `ConfigDocument` | Saves one revision and returns the new baseline. A null revision can only create a file. [Details](configuration.md) |
 | `kill_process` | `{ distro, pid, signal: "TERM" \| "KILL" }` | `ActionResult` | Rejects `pid <= 1` and inactive distros. |
+| `get_governor` | none | `GovernorStatus` | Reads the active rules, current reason and most recent decision. [Details](governor.md) |
+| `set_governor` | `{ rules, confirmed }` | `GovernorStatus` | Validates the complete rule set. Automatic mode requires `confirmed: true`. [Details](governor.md) |
 | `renice_process` | `{ distro, pid, priority: -20..=19 }` | `ActionResult` | Rejects `pid <= 1`, out-of-range priority, and inactive distros. |
+| `list_container_sessions` | none | `string[]` | Reads named sessions from `wslc system info --format json`. [Details](containers.md) |
+| `get_container_snapshot` | `{ session }` | `ContainerSnapshot` | Lists all containers, joins running stats by ID and returns up to 20 events from the last five minutes, newest first. [Details](containers.md) |
+| `container_action` | `{ session, id, action }` | `string` | Accepts `logs`, `start`, `stop` or `restart`. Checks the 64-digit hex ID against a fresh list. [Details](containers.md) |
 | `drop_caches` | `{ distro, level: 1 \| 3 }` | `ActionResult` | Runs `sync` then writes `1` (page cache) or `3` (page cache + dentries/inodes) to `/proc/sys/vm/drop_caches`. |

@@ -82,6 +82,7 @@ function createSampleSnapshot(): TelemetrySnapshot {
         ts_ms: now,
         distro: "Ubuntu",
         is_root: true,
+        root_fs: { total_bytes: 1000 * 1024 ** 3, used_bytes: 22 * 1024 ** 3 },
         vm,
         cgroups: [
           {
@@ -179,7 +180,7 @@ export function useTelemetry() {
   const inTauri = isTauriRuntime();
   const [host, setHost] = useState<HostMetrics>(EMPTY_HOST);
   const [distros, setDistros] = useState<Record<string, DistroSnapshot>>({});
-  const [vm, setVm] = useState<VmMetrics | null>(null);
+  const vm = Object.values(distros).find((sample) => sample.vm)?.vm ?? null;
   const [lastError, setLastError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(inTauri);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -192,7 +193,6 @@ export function useTelemetry() {
       const snapshot = await invoke<TelemetrySnapshot>("get_telemetry_state");
       setHost(snapshot.host);
       setDistros(snapshot.distros);
-      setVm(snapshot.vm);
       setLastError(snapshot.last_error);
     } catch (err) {
       setLastError(String(err));
@@ -216,26 +216,23 @@ export function useTelemetry() {
           setHost(event.payload);
           if (!event.payload.wsl_running) {
             setDistros({});
-            setVm(null);
           }
         }),
         listen<DistroSnapshot>(EVENT_DISTRO_SNAPSHOT, (event) => {
           if (cancelled) return;
           const snap = event.payload;
           setDistros((prev) => ({ ...prev, [snap.distro]: snap }));
-          if (snap.vm) {
-            setVm(snap.vm);
-          }
-          setLastError(null);
+          setLastError((error) =>
+            error?.startsWith("wsl_distro:") && !error.startsWith(`wsl_distro:${snap.distro}: `)
+              ? error
+              : null,
+          );
         }),
         listen<DistroStoppedPayload>(EVENT_DISTRO_STOPPED, (event) => {
           if (cancelled) return;
           setDistros((prev) => {
             const next = { ...prev };
             delete next[event.payload.distro];
-            if (Object.keys(next).length === 0) {
-              setVm(null);
-            }
             return next;
           });
         }),
@@ -267,7 +264,6 @@ export function useTelemetry() {
         const sample = createSampleSnapshot();
         setHost(sample.host);
         setDistros(sample.distros);
-        setVm(sample.vm);
         setLastError(null);
       } else {
         setHost({
@@ -278,7 +274,6 @@ export function useTelemetry() {
           host_used_kb: 8_854_432,
         });
         setDistros({});
-        setVm(null);
       }
       return next;
     });
