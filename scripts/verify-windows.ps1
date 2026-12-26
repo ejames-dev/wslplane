@@ -44,6 +44,22 @@ public static class TrayProbe {
     [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll")] static extern uint GetMenuItemID(IntPtr menu, int pos);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, int pos, StringBuilder s, int len, uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int len);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int len);
+    public static string Windows(uint pid) {
+        IntPtr h = IntPtr.Zero;
+        var output = new StringBuilder();
+        while ((h = FindWindowEx(IntPtr.Zero,h,null,null)) != IntPtr.Zero) {
+            uint owner; GetWindowThreadProcessId(h, out owner);
+            if (pid != owner) continue;
+            var cls = new StringBuilder(128);
+            var title = new StringBuilder(128);
+            GetClassName(h,cls,128);
+            GetWindowText(h,title,128);
+            output.Append($" {h}:{cls}/{title}");
+        }
+        return output.ToString();
+    }
     public static IntPtr Find(uint pid, string cls) {
         IntPtr h = IntPtr.Zero;
         while ((h = FindWindowEx(IntPtr.Zero,h,cls,null)) != IntPtr.Zero) {
@@ -88,7 +104,7 @@ Write-Host "Installed $Package"
 $null = Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='wsl.exe' OR ProcessName='wslc.exe'" -SourceIdentifier WslStarts
 try {
     $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\WSLPlane-WebView2"
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-gpu --remote-debugging-port=9222'
     $app = Start-Process -FilePath $exe -PassThru
     Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'main window'
     Write-Host "Window: $($app.MainWindowTitle)"
@@ -97,6 +113,12 @@ try {
     Write-Host "Alive: $(!$app.HasExited); exit code: $($app.ExitCode); tray HWND: $([TrayProbe]::Find($app.Id,'tray_icon_app'))"
     $wv = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($app.Id)")
     Write-Host "WebView2 child count: $($wv.Count); browser flag: $([bool]($wv.CommandLine -match 'remote-debugging-port=9222')); profile: $(Test-Path $env:WEBVIEW2_USER_DATA_FOLDER)"
+    Write-Host "App: $([TrayProbe]::Windows($app.Id))"
+    Write-Host "Shell: $([bool](Get-Process explorer -ErrorAction Ignore)); responsive: $($app.Responding)"
+    foreach ($browser in $wv) {
+        Write-Host "Browser: $([TrayProbe]::Windows($browser.ProcessId)); version: $((Get-Process -Id $browser.ProcessId).ProductVersion)"
+        Write-Host "Switches: $([regex]::Matches($browser.CommandLine, '--[a-z0-9_-]+').Value -join ' ')"
+    }
     Get-NetTCPConnection -State Listen -LocalPort 9222 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Listener: $($_.LocalAddress)" }
     if ($app.HasExited) { throw 'WSLPlane exited before dashboard checks' }
     node scripts/verify-dashboard.mjs edit
@@ -104,7 +126,10 @@ try {
     if ($editFailed) { Write-Warning 'Dashboard/editor checks failed; continuing tray checks' }
     Start-Sleep 6
     $tray = [TrayProbe]::Find($app.Id,'tray_icon_app')
-    if (!$tray -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
+    Write-Host "Before close: $([TrayProbe]::Windows($app.Id))"
+    if ($tray -eq [IntPtr]::Zero -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
+    Start-Sleep 2
+    Write-Host "After close: $([TrayProbe]::Windows($app.Id))"
     Wait-Until { $app.Refresh(); $app.MainWindowHandle -eq 0 } 'close to tray'
     Start-Sleep 2
     if ($app.HasExited) { throw 'Tray daemon exited' }
