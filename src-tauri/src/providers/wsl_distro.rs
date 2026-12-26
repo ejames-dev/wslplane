@@ -30,13 +30,15 @@ impl WslDistroProvider {
     }
 
     fn spawn_distro_collector(
+        &self,
         distro: String,
         collect_vm: bool,
         tx: mpsc::UnboundedSender<ProviderEvent>,
     ) -> ActiveCollector {
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let state = self.state.clone();
         let task = tokio::spawn(async move {
-            run_distro_loop(distro.clone(), collect_vm, tx.clone(), stop_rx).await;
+            run_distro_loop(distro.clone(), state, collect_vm, tx.clone(), stop_rx).await;
             // A failed promotion must also remove the old secondary snapshot.
             let _ = tx.send(ProviderEvent::DistroStopped { distro });
         });
@@ -89,7 +91,7 @@ impl WorkloadProvider for WslDistroProvider {
                 if let Some(old) = active.remove(distro) {
                     old.stop();
                 }
-                let handle = Self::spawn_distro_collector(distro.clone(), collect_vm, tx.clone());
+                let handle = self.spawn_distro_collector(distro.clone(), collect_vm, tx.clone());
                 active.insert(distro.clone(), handle);
             }
         })
@@ -169,6 +171,7 @@ async fn stage_collector_as(distro: &str, as_root: bool) -> Result<(), String> {
 
 async fn run_distro_loop(
     distro: String,
+    state: SharedState,
     collect_vm: bool,
     tx: mpsc::UnboundedSender<ProviderEvent>,
     mut stop_rx: oneshot::Receiver<()>,
@@ -197,8 +200,12 @@ async fn run_distro_loop(
         cmd.arg("--no-vm");
     }
 
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
+    if collect_vm {
+        cmd.arg("--governor").stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
@@ -249,12 +256,14 @@ async fn run_distro_loop(
                                     });
                                     continue;
                                 }
-                                // The host owns the distro identity and collector role.
+                                // Only the host-selected primary has the control pipe.
                                 snapshot.distro = distro.clone();
                                 if !collect_vm {
                                     snapshot.vm = None;
+                                } else if let Some(pipe) = child.stdin.as_mut() {
+                                    crate::governor::process_sample(&state, &snapshot, pipe).await;
                                 }
-                                let _ = tx.send(ProviderEvent::DistroSnapshot(snapshot));
+                                let _ = tx.send(ProviderEvent::DistroSnapshot(Box::new(snapshot)));
                             }
                             Err(err) => {
                                 let _ = tx.send(ProviderEvent::Error {

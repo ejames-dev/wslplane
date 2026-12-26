@@ -37,6 +37,7 @@ impl ActiveCollector {
 
 #[derive(Default)]
 pub struct AppState {
+    pub governor: crate::governor::Governor,
     pub host: HostMetrics,
     pub distros: HashMap<String, DistroSnapshot>,
     pub vm: Option<VmMetrics>,

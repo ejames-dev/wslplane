@@ -22,8 +22,10 @@ impl VmMetrics {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct DistroSnapshot {
+    #[serde(default, skip_serializing)]
+    pub governor_ack: Option<crate::governor::Ack>,
     pub schema: u32,
     pub ts_ms: u64,
     pub distro: String,

@@ -17,7 +17,7 @@
 
 - **Implemented, unreleased** — side-by-side editor for `.wslconfig` and `wslc/settings.yaml`. [Guide](docs/configuration.md)
 
-- Automated host-pressure governor rules
+- **Implemented, unreleased** — opt-in host-pressure governor with a dry run. [Guide](docs/governor.md)
 
 - **Implemented, unreleased** — read-only VHDX storage alerts. [Guide](docs/storage.md)
 

@@ -39,7 +39,12 @@ pub fn request(line: &str, sample: u64) -> Ack {
         || std::fs::write("/proc/sys/vm/drop_caches", b"1\n"),
     );
     Ack {
-        ts_ms: sample,
+        // An expired command must still acknowledge its own request ID.
+        ts_ms: line
+            .trim_end_matches(['\r', '\n'])
+            .strip_prefix("drop-page-cache ")
+            .and_then(|id| id.parse().ok())
+            .unwrap_or(sample),
         error: result.err(),
     }
 }
@@ -75,6 +80,9 @@ mod tests {
         let ack = request("invalid\n", 123);
         assert_eq!(ack.ts_ms, 123);
         assert!(ack.error.is_some());
+        let expired = request("drop-page-cache 122\n", 123);
+        assert_eq!(expired.ts_ms, 122);
+        assert!(expired.error.is_some());
     }
 
     #[test]

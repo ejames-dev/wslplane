@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { ActionBar } from "./components/ActionBar";
 import { HostMemoryCard } from "./components/HostMemoryCard";
+import { Governor } from "./components/Governor";
 import { MemoryXRayBar } from "./components/MemoryXRayBar";
 import { DiskUsage } from "./components/DiskUsage";
 import { WorkloadTree } from "./components/WorkloadTree";
@@ -166,6 +167,7 @@ export function App() {
 
       <main className="main-content">
         <HostMemoryCard host={host} />
+        <Governor preview={!inTauri} host={host} vm={vm} />
 
         <DiskUsage preview={!inTauri} host={host} distros={distros} />
         {loading ? (

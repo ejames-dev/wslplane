@@ -8,6 +8,8 @@ pub mod state;
 pub mod tray;
 pub mod watcher;
 
+pub mod governor;
+
 use state::SharedState;
 use tauri::{Manager, RunEvent};
 
@@ -32,6 +34,8 @@ pub fn run() {
             disks::inspect_vhdx,
             commands::kill_process,
             commands::renice_process,
+            governor::get_governor,
+            governor::set_governor,
             commands::drop_caches,
         ])
         .build(tauri::generate_context!())
