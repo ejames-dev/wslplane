@@ -177,9 +177,6 @@ jobs:
           run-id: ${{ inputs.preview_run || github.run_id }}
           name: ${{ steps.previous.outputs.name || needs.build-windows.outputs.preview }}
           path: release-assets
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
       - name: Verify checksums, installation, idle dashboard, editor, tray and removal
         shell: pwsh
         run: ./scripts/verify-windows.ps1 -Package ${{ matrix.package }}

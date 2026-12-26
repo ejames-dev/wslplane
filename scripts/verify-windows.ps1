@@ -104,24 +104,10 @@ Write-Host "Installed $Package"
 $null = Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='wsl.exe' OR ProcessName='wslc.exe'" -SourceIdentifier WslStarts
 try {
     $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\WSLPlane-WebView2"
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-gpu --remote-debugging-port=9222'
     $app = Start-Process -FilePath $exe -PassThru
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'main window'
-    Write-Host "Window: $($app.MainWindowTitle)"
-    Start-Sleep 4
-    $app.Refresh()
-    Write-Host "Alive: $(!$app.HasExited); exit code: $($app.ExitCode); tray HWND: $([TrayProbe]::Find($app.Id,'tray_icon_app'))"
-    $wv = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($app.Id)")
-    Write-Host "WebView2 child count: $($wv.Count); browser flag: $([bool]($wv.CommandLine -match 'remote-debugging-port=9222')); profile: $(Test-Path $env:WEBVIEW2_USER_DATA_FOLDER)"
-    Write-Host "App: $([TrayProbe]::Windows($app.Id))"
-    Write-Host "Shell: $([bool](Get-Process explorer -ErrorAction Ignore)); responsive: $($app.Responding)"
-    foreach ($browser in $wv) {
-        Write-Host "Browser: $([TrayProbe]::Windows($browser.ProcessId)); version: $((Get-Process -Id $browser.ProcessId).ProductVersion)"
-        Write-Host "Switches: $([regex]::Matches($browser.CommandLine, '--[a-z0-9_-]+').Value -join ' ')"
-    }
-    Get-NetTCPConnection -State Listen -LocalPort 9222 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Listener: $($_.LocalAddress)" }
-    if ($app.HasExited) { throw 'WSLPlane exited before dashboard checks' }
-    node scripts/verify-dashboard.mjs edit
+    Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero } 'main window'
+    Wait-Until { [TrayProbe]::Find($app.Id,'tray_icon_app') -ne [IntPtr]::Zero } 'tray initialization'
+    powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $app.MainWindowHandle.ToInt64() -Edit
     $editFailed = $LASTEXITCODE -ne 0
     if ($editFailed) { Write-Warning 'Dashboard/editor checks failed; continuing tray checks' }
     Start-Sleep 6
@@ -130,13 +116,13 @@ try {
     if ($tray -eq [IntPtr]::Zero -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
     Start-Sleep 2
     Write-Host "After close: $([TrayProbe]::Windows($app.Id))"
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -eq 0 } 'close to tray'
+    Wait-Until { $app.Refresh(); $app.MainWindowHandle -eq [IntPtr]::Zero } 'close to tray'
     Start-Sleep 2
     if ($app.HasExited) { throw 'Tray daemon exited' }
     [TrayProbe]::Click($tray,$false)
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'reopen from tray'
+    Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero } 'reopen from tray'
     if (!$editFailed) {
-        node scripts/verify-dashboard.mjs reopen
+        powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $app.MainWindowHandle.ToInt64()
         if ($LASTEXITCODE) { throw 'Dashboard did not recover' }
     }
     [TrayProbe]::Click($tray,$true)
