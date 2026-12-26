@@ -73,6 +73,9 @@ def check_stream(binary):
 
 def main():
     os.chdir(AGENT)
+    # A failed verification must not leave an older binary for include_bytes!.
+    dest = AGENT / "bin" / "wslplane-collector"
+    dest.unlink(missing_ok=True)
     if not __debug__:
         sys.exit("Run verification without Python optimization")
     subprocess.run([sys.executable, "-m", "unittest", "discover", "-v"], check=True)
@@ -83,7 +86,7 @@ def main():
     metadata = json.loads(subprocess.check_output([
         "cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"
     ]))
-    binary = Path(metadata["target_directory"]) / TARGET / "release" / "wslplane-collector"
+    binary = Path(metadata["target_directory"]) / TARGET / "release" / dest.name
     headers = subprocess.check_output(["readelf", "-lW", "-dW", binary])
     if b"INTERP" in headers or b"NEEDED" in headers:
         sys.exit("The collector must not require a dynamic loader or shared libraries")
@@ -97,7 +100,6 @@ def main():
         assert staged.read_bytes() == data and list(staged.parent.iterdir()) == [staged]
         compare(staged)
         check_stream(staged)
-    dest = AGENT / "bin" / binary.name
     dest.parent.mkdir(exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as output:
         output.write(data)
