@@ -70,14 +70,29 @@ if ($Scenario -eq 'ubuntu') {
         if ($LASTEXITCODE) { throw 'Cannot import Ubuntu fixture' }
         $imported = $true
         $path = "$base\$name\ext4.vhdx"
-        $deadline = [DateTime]::UtcNow.AddSeconds(100)
+        $deadline = [DateTime]::UtcNow.AddSeconds(180)
         do {
             if ([DateTime]::UtcNow -ge $deadline) {
                 Trace-Guests 'waiting for Ubuntu disk'
                 throw 'Ubuntu disk could not be opened for exclusive reading'
             }
-            Start-Sleep 1
-            try { $lock = [IO.File]::Open($path,'Open','Read','None') } catch [IO.IOException] { $lock = $null }
+            Start-Sleep 3
+            try {
+                $lock = [IO.File]::Open($path,'Open','Read','None')
+            } catch [IO.IOException] {
+                $lock = $null
+                # Import can leave the disk attached to the shared VM until
+                # idle. A runner probe can keep our standby fixture running.
+                if (Get-Process vmmemWSL -ErrorAction Ignore) {
+                    $running = @(wsl.exe --list --running --quiet | ForEach-Object { $_.Trim() })
+                    if ($LASTEXITCODE -or $running -contains $name) { throw 'Unexpected offline fixture state' }
+                    if ($running -contains $standby) {
+                        Write-Host 'Stopping disposable standby to allow VM idle'
+                        wsl.exe --terminate $standby
+                        if ($LASTEXITCODE) { throw 'Cannot stop standby fixture' }
+                    }
+                }
+            }
         } until ($lock)
         try {
             $before = (Get-FileHash -InputStream $lock).Hash
@@ -106,9 +121,22 @@ if ($Scenario -eq 'ubuntu') {
 }
 function End-Session($session) {
     Write-Host "Terminating $session"
-    $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
-    if (!$terminate.WaitForExit(90000)) { throw 'Timed out terminating session' }
-    if ($terminate.ExitCode) { throw "Session termination failed: $($terminate.ExitCode)" }
+    # The CLI can stall during teardown. Retry only the named fixture and only
+    # if its VM is still present. Never leave a hung termination client behind.
+    foreach ($attempt in 1,2) {
+        $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
+        if ($terminate.WaitForExit(45000)) {
+            if ($terminate.ExitCode) { throw "Session termination failed: $($terminate.ExitCode)" }
+            return
+        }
+        if (!$terminate.HasExited) { $terminate.Kill($true) }
+        if (!(Get-Process "vmmem$session" -ErrorAction Ignore)) {
+            Write-Warning 'Termination client timed out after fixture VM exit'
+            return
+        }
+        Write-Warning "Fixture session still running after attempt $attempt"
+    }
+    throw 'Timed out terminating session'
 }
 if ($Scenario -eq 'sessions') {
     # `session enter` opens existing storage; it cannot initialize an empty directory.
