@@ -148,7 +148,16 @@ if ($Scenario -eq 'sessions') {
         Start-Sleep 8
         $starts = CliStarts 'wslc.exe' $paused
         Write-Host "CLI launches after session loss: $starts"
-        if ($starts) { throw 'Session polling did not pause' }
+        if ($starts) {
+            foreach ($event in Get-Event -SourceIdentifier WslStarts) {
+                $record = $event.SourceEventArgs.NewEvent
+                if ($record.ParentProcessID -eq $AppId -and [long]$record.TIME_CREATED -ge $poll) {
+                    $delta = ([long]$record.TIME_CREATED - $paused) / 10000
+                    Write-Host "$($record.ProcessName) event relative to pause: $delta ms"
+                }
+            }
+            throw 'Session polling did not pause'
+        }
         if (Get-Process "vmmem$second" -ErrorAction Ignore) { throw 'Stopped session returned' }
         Dashboard 'recover-session'
         if ((CliStarts 'wsl.exe') -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Distro query in container-only test' }
