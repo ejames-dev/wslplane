@@ -8,7 +8,7 @@ Updated 2026-12-27 · Latest release: [v0.1.0](https://github.com/ejames-dev/wsl
 
 ### 1. Verify the static collector first
 
-See the [Windows verification guide](windows-verification.md) for reproducible scenarios. [Installer and editor checks](https://github.com/ejames-dev/wslplane/actions/runs/52159925222) used the `e57099b` preview. [Live guest, governor and container checks](https://github.com/ejames-dev/wslplane/actions/runs/52160998488) used the `73ea378` portable build. The live jobs ran on Windows build 26100 with WSL 3.0.5.0, kernel 6.18.58.1 and Alpine 3.22.2 x64.
+See the [Windows verification guide](windows-verification.md) for reproducible scenarios. [Candidate checks at `e4893f0`](https://github.com/ejames-dev/wslplane/actions/runs/52177793558) covered all three packages, Alpine guest handover, a governor dry run at 27.4% available RAM, Ubuntu storage and multi-session recovery. The [single-session lifecycle job](https://github.com/ejames-dev/wslplane/actions/runs/52177793558/job/161373178125) passed on the same artifact after retrying a stalled runner. The live jobs used Windows build 26100, WSL 3.0.5.0, kernel 6.18.58.1, Alpine 3.22.2 and Ubuntu Base 24.04.5 x64. No automatic cache drop was requested.
 
 - [x] Compare Rust and Python against a shared Schema v1 fixture and live primary and secondary samples. Cover PSS/RSS fallback, CPU deltas, cgroups, GPU detection and per-distro root usage.
 - [x] Verify static x64 linkage and atomic stdin staging, including a truncated transfer. Pass the verified Linux artifact to Windows builds. [PR CI passed](https://github.com/ejames-dev/wslplane/actions/runs/51968530770), including native Windows host tests.
@@ -62,5 +62,5 @@ Use Windows with a compatible `wslc.exe`, an existing test session and a disposa
 ## Release checklist
 
 - [x] **Before tagging:** Align versions in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. Update the [README](../README.md) and [changelog](../CHANGELOG.md) for what actually ships.
-- [ ] **On the release candidate:** Run collector verification, frontend tests and production build, Windows host tests and `cargo check`. Record Windows, WSL and distro versions plus any skipped scenarios.
+- [x] **On the release candidate:** [CI at `e4893f0`](https://github.com/ejames-dev/wslplane/actions/runs/52177799758) passed collector verification, 11 frontend tests, production build, 39 host tests, the separate native disk fixture and `cargo check`. Live versions and coverage limits are recorded above.
 - [ ] **Before publishing:** Smoke-test the draft release’s NSIS, MSI and portable x64 builds, including tray reopen and explicit quit. Verify `SHA256SUMS.txt` against the packaged downloads.
