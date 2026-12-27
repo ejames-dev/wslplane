@@ -32,7 +32,10 @@ function Editor {
     $box = Find-Control 'wsl' ([Windows.Automation.AutomationElement]::AutomationIdProperty)
     return $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
 }
-$null = Find-Control 'WSL2 Idle'
+# The header defaults to idle even before the first native telemetry response.
+$null = Find-Control "Distro VM is stopped $([char]0x2014) passive watch active"
+# Scope controls to WebView2 so Close cannot select the title-bar button.
+$root = Find-Control ([Windows.Automation.ControlType]::Document) ([Windows.Automation.AutomationElement]::ControlTypeProperty)
 Write-Host 'Native dashboard is idle'
 if (!$Edit) { exit 0 }
 $ini = "$env:USERPROFILE\.wslconfig"

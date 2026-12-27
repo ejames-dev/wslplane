@@ -44,22 +44,6 @@ public static class TrayProbe {
     [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll")] static extern uint GetMenuItemID(IntPtr menu, int pos);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, int pos, StringBuilder s, int len, uint flags);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int len);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int len);
-    public static string Windows(uint pid) {
-        IntPtr h = IntPtr.Zero;
-        var output = new StringBuilder();
-        while ((h = FindWindowEx(IntPtr.Zero,h,null,null)) != IntPtr.Zero) {
-            uint owner; GetWindowThreadProcessId(h, out owner);
-            if (pid != owner) continue;
-            var cls = new StringBuilder(128);
-            var title = new StringBuilder(128);
-            GetClassName(h,cls,128);
-            GetWindowText(h,title,128);
-            output.Append($" {h}:{cls}/{title}");
-        }
-        return output.ToString();
-    }
     public static IntPtr Find(uint pid, string cls) {
         IntPtr h = IntPtr.Zero;
         while ((h = FindWindowEx(IntPtr.Zero,h,cls,null)) != IntPtr.Zero) {
@@ -108,23 +92,17 @@ try {
     Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -ne [IntPtr]::Zero } 'main window'
     Wait-Until { [TrayProbe]::Find($app.Id,'tray_icon_app') -ne [IntPtr]::Zero } 'tray initialization'
     powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle ([TrayProbe]::Find($app.Id,'Tauri Window').ToInt64()) -Edit
-    $editFailed = $LASTEXITCODE -ne 0
-    if ($editFailed) { Write-Warning 'Dashboard/editor checks failed; continuing tray checks' }
+    if ($LASTEXITCODE) { throw 'Dashboard/editor checks failed' }
     Start-Sleep 6
     $tray = [TrayProbe]::Find($app.Id,'tray_icon_app')
-    Write-Host "Before close: $([TrayProbe]::Windows($app.Id))"
     if ($tray -eq [IntPtr]::Zero -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
-    Start-Sleep 2
-    Write-Host "After close: $([TrayProbe]::Windows($app.Id))"
     Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -eq [IntPtr]::Zero } 'close to tray'
     Start-Sleep 2
     if ($app.HasExited) { throw 'Tray daemon exited' }
     [TrayProbe]::Click($tray,$false)
     Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -ne [IntPtr]::Zero } 'reopen from tray'
-    if (!$editFailed) {
-        powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle ([TrayProbe]::Find($app.Id,'Tauri Window').ToInt64())
-        if ($LASTEXITCODE) { throw 'Dashboard did not recover' }
-    }
+    powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle ([TrayProbe]::Find($app.Id,'Tauri Window').ToInt64())
+    if ($LASTEXITCODE) { throw 'Dashboard did not recover' }
     [TrayProbe]::Click($tray,$true)
     Wait-Until { [TrayProbe]::Quit($app.Id,$tray) } 'native Quit menu item'
     if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Quit failed' }
@@ -136,7 +114,6 @@ try {
 } finally {
     Unregister-Event -SourceIdentifier WslStarts
 }
-if (!(Test-Path $ini)) { Set-Content $ini '# keep' -NoNewline }
 $null = New-Item -ItemType Directory -Path (Split-Path $yaml) -Force
 Set-Content $yaml '# keep' -NoNewline
 $before = (Get-FileHash $ini,$yaml).Hash -join ':'
@@ -148,4 +125,3 @@ switch ($Package) {
 Wait-Until { !(Test-Path $exe) } 'remove application'
 if ($before -ne ((Get-FileHash $ini,$yaml).Hash -join ':')) { throw 'User configuration changed' }
 Write-Host 'Removed application; both user configurations preserved'
-if ($editFailed) { throw 'Dashboard/editor checks failed' }
