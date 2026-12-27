@@ -47,16 +47,29 @@ function Select-Session($key, $expected) {
 }
 switch ($Check) {
     'ubuntu-storage' {
-        $null = Find-Control 'PlaneUbuntu'
+        $null = Match-Name '^PlaneUbuntu(\s*\d+)?'
         Assert-Memory
         Open-Panel 'VHDX storage'
         Click 'Refresh disks'
         $null = Match-Name '[KMG]iB / .*GiB'
         $null = Find-Control 'Windows allocated'
         $null = Find-Control 'File length'
-        $null = Find-Control 'Linux device capacity'
-        $null = Match-Name 'Windows cannot read the VHDX type and capacity while the file is in use|VHDX metadata unavailable'
+        $capacity = Match-Name '^(Linux device|VHDX) capacity$'
+        Write-Host "Online: $($capacity.Current.Name)"
+        if ($capacity.Current.Name -eq 'VHDX capacity') {
+            $null = Find-Control 'dynamic'
+        } else {
+            $null = Find-Control 'Unknown type'
+            $null = Match-Name 'Windows cannot read the VHDX type and capacity while the file is in use|VHDX metadata unavailable'
+        }
         Assert-NoStaleUI 'Possible bloat'
+    }
+    'ubuntu-locked' {
+        Click 'Refresh disks'
+        $null = Find-Control 'Stopped'
+        $null = Find-Control 'Unknown type'
+        $null = Match-Name 'Windows cannot read the VHDX type and capacity while the file is in use|VHDX metadata unavailable'
+        Assert-NoStaleUI 'Possible bloat|Linux device capacity|[KMG]iB / .*GiB'
     }
     'ubuntu-offline' {
         Click 'Refresh disks'

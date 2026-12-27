@@ -65,7 +65,22 @@ if ($Scenario -eq 'ubuntu') {
         wsl.exe --terminate $name
         if ($LASTEXITCODE) { throw 'Cannot stop Ubuntu fixture' }
         Wait-Until { !(wsl.exe --list --running --quiet | Where-Object { $_.Trim() -eq $name }) } 'Ubuntu stop'
+        # WSL can allow GetInfoOnly while attached. Force a sharing violation only
+        # after detach, then confirm refresh recovers and no file bytes changed.
+        $path = "$base\$name\ext4.vhdx"
+        $deadline = [DateTime]::UtcNow.AddSeconds(100)
+        do {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Ubuntu disk still attached' }
+            Start-Sleep 2
+            try { $lock = [IO.File]::Open($path,'Open','Read','None') } catch [IO.IOException] { $lock = $null }
+        } until ($lock)
+        try {
+            $before = (Get-FileHash -InputStream $lock).Hash
+            Dashboard 'ubuntu-locked'
+        } finally { $lock.Dispose() }
         Dashboard 'ubuntu-offline'
+        if ((Get-FileHash $path).Hash -ne $before) { throw 'Offline VHDX changed during refresh' }
+        Write-Host 'PASS: offline VHDX content unchanged'
     } finally {
         wsl.exe --unregister $name
     }
@@ -75,6 +90,11 @@ if ($Scenario -eq 'ubuntu') {
         Start-Sleep 2
     }
     return
+}
+function End-Session($session) {
+    Write-Host "Terminating $session"
+    $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
+    if (!$terminate.WaitForExit(30000) -or $terminate.ExitCode) { throw 'Session termination failed' }
 }
 if ($Scenario -eq 'sessions') {
     # Seed one persistent session and one named ephemeral session in a separate console.
@@ -86,11 +106,15 @@ if ($Scenario -eq 'sessions') {
     $second = 'zz-plane-alt'
     $ids = @{}
     try {
+        Write-Host 'Entering second session'
+        $null = New-Item -ItemType Directory -Path "$base\second"
         $shell = Start-Process wslc.exe -ArgumentList "system session enter --name $second `"$base\second`"" -WindowStyle Hidden -PassThru
         Wait-Until {
             if ($shell.HasExited) { throw "Temporary session exited: $($shell.ExitCode)" }
             ((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions.Name -contains $second)
         } 'second session'
+        Get-Process vmmem* | Select-Object -ExpandProperty ProcessName
+        Write-Host 'Importing in secondary'
         wslc.exe --session $second import "$base\root.tar" planeprobe:latest
         if ($LASTEXITCODE) { throw 'Secondary import failed' }
         foreach ($entry in @(@($first,'plane-a'),@($second,'plane-b'))) {
@@ -105,8 +129,7 @@ if ($Scenario -eq 'sessions') {
         Dashboard 'selected-exited'
         $poll = CliStarts 'wslc.exe'
         Wait-Until { (CliStarts 'wslc.exe') -gt $poll } 'poll before concurrent shutdown'
-        wslc.exe --session $second system session terminate
-        if ($LASTEXITCODE) { throw 'Session termination failed' }
+        End-Session $second
         $ids.Remove($second)
         Wait-Until { !(Get-Process "vmmem$second" -ErrorAction Ignore) } 'secondary VM exit'
         Dashboard 'lost-session'
@@ -119,7 +142,7 @@ if ($Scenario -eq 'sessions') {
         foreach ($name in @($second,$first)) {
             if (!(Get-Process "vmmem$name" -ErrorAction Ignore)) { continue }
             if ($ids[$name]) { wslc.exe --session $name container stop $ids[$name] }
-            wslc.exe --session $name system session terminate
+            End-Session $name
         }
     }
     Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'session cleanup'
@@ -155,9 +178,7 @@ if ($Scenario -eq 'containers') {
             if ($id -match '^[a-f0-9]{64}$') {
                 wslc.exe --session $session container stop $id
             }
-            Write-Host 'Terminating disposable session'
-            $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
-            if (!$terminate.WaitForExit(30000) -or $terminate.ExitCode) { throw 'Session termination failed' }
+            End-Session $session
         }
     }
     Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'container VM termination'
