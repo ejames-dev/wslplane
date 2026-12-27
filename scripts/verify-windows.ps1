@@ -8,7 +8,8 @@ $yaml = "$env:LOCALAPPDATA\wslc\settings.yaml"
 if ((Test-Path $ini) -or (Test-Path $yaml) -or (Get-Process wslplane,vmmem,vmmemWSL -ErrorAction Ignore)) {
     throw 'Expected a clean profile and cold VM'
 }
-Write-Host "$Package @ $env:GITHUB_SHA on $env:ImageOS $env:ImageVersion ($([Environment]::OSVersion.Version))"
+if (!$env:PACKAGE_SHA) { $env:PACKAGE_SHA = $env:GITHUB_SHA }
+Write-Host "$Package @ $env:PACKAGE_SHA on $env:ImageOS $env:ImageVersion ($([Environment]::OSVersion.Version))"
 $assets = (Resolve-Path release-assets).Path
 $files = @{}
 foreach ($line in Get-Content "$assets\SHA256SUMS.txt") {
@@ -86,20 +87,21 @@ if (!(Test-Path $exe)) { throw 'Package did not install the binary' }
 Write-Host "Installed $Package"
 $null = Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='wsl.exe' OR ProcessName='wslc.exe'" -SourceIdentifier WslStarts
 try {
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=19222'
+    $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\WSLPlane-WebView2"
     $app = Start-Process -FilePath $exe -PassThru
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'main window'
-    node scripts/verify-dashboard.mjs edit
+    Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -ne [IntPtr]::Zero } 'main window'
+    Wait-Until { [TrayProbe]::Find($app.Id,'tray_icon_app') -ne [IntPtr]::Zero } 'tray initialization'
+    powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle ([TrayProbe]::Find($app.Id,'Tauri Window').ToInt64()) -Edit
     if ($LASTEXITCODE) { throw 'Dashboard/editor checks failed' }
     Start-Sleep 6
     $tray = [TrayProbe]::Find($app.Id,'tray_icon_app')
-    if (!$tray -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -eq 0 } 'close to tray'
+    if ($tray -eq [IntPtr]::Zero -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
+    Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -eq [IntPtr]::Zero } 'close to tray'
     Start-Sleep 2
     if ($app.HasExited) { throw 'Tray daemon exited' }
     [TrayProbe]::Click($tray,$false)
-    Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'reopen from tray'
-    node scripts/verify-dashboard.mjs reopen
+    Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -ne [IntPtr]::Zero } 'reopen from tray'
+    powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle ([TrayProbe]::Find($app.Id,'Tauri Window').ToInt64())
     if ($LASTEXITCODE) { throw 'Dashboard did not recover' }
     [TrayProbe]::Click($tray,$true)
     Wait-Until { [TrayProbe]::Quit($app.Id,$tray) } 'native Quit menu item'
@@ -108,7 +110,7 @@ try {
     if (Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | Where-Object { $_.SourceEventArgs.NewEvent.ParentProcessID -eq $app.Id }) {
         throw 'Cold app launched WSL CLI'
     }
-    Write-Host 'Idle launch, close, tray reopen, Quit and cold-VM checks passed'
+    Write-Host 'Window launch, close, tray reopen, Quit and cold-VM checks passed'
 } finally {
     Unregister-Event -SourceIdentifier WslStarts
 }

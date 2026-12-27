@@ -262,6 +262,8 @@ async fn run_distro_loop(
                                     snapshot.vm = None;
                                 } else if let Some(pipe) = child.stdin.as_mut() {
                                     crate::governor::process_sample(&state, &snapshot, pipe).await;
+                                } else {
+                                    crate::governor::observe_uncontrolled(&state, &snapshot).await;
                                 }
                                 let _ = tx.send(ProviderEvent::DistroSnapshot(Box::new(snapshot)));
                             }

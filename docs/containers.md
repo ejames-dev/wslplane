@@ -30,4 +30,4 @@ interface ContainerSnapshot {
 }
 ```
 
-CPU and memory retain CLI units. Event times are Unix seconds. A failed stats or events query adds a warning and leaves the list usable. Discovery and list failures reject the command. Each process has a 20-second timeout. Output over 4 MiB fails the query. Log tails request 100 lines and allow 128 KiB per stream, with stderr appended separately.
+CPU and memory retain CLI units. Event times are Unix seconds. A failed stats or events query adds a warning and leaves the list usable. Discovery and list failures reject the command. Each process has a 20-second timeout. Output over 4 MiB fails the query. Log tails request 100 lines and retain the most recent 128 KiB per stream, marking truncation and appending stderr separately.

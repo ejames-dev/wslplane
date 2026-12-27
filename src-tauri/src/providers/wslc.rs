@@ -1,7 +1,7 @@
 //! On-demand queries for existing WSL container sessions. An unqualified
 //! container command can create the default session, even for a read.
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -11,6 +11,38 @@ use tokio::time::timeout;
 
 const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 const MAX_LOG: u64 = 128 * 1024;
+
+// A log stream can be truncated safely; structured JSON must remain complete.
+async fn read_stream(
+    mut pipe: impl AsyncRead + Unpin,
+    logs: bool,
+    limit: u64,
+) -> std::io::Result<Vec<u8>> {
+    if !logs {
+        return read_output(pipe, limit).await;
+    }
+    let limit = limit as usize;
+    let mut tail = VecDeque::<u8>::with_capacity(limit);
+    let mut chunk = [0; 8192];
+    let mut truncated = false;
+    loop {
+        let n = pipe.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        let overflow = (tail.len() + n).saturating_sub(limit);
+        truncated |= overflow > 0;
+        let remove = overflow.min(tail.len());
+        tail.drain(..remove);
+        tail.extend(&chunk[overflow - remove..n]);
+    }
+    let mut bytes = Vec::new();
+    if truncated {
+        bytes.extend_from_slice(b"[earlier log output truncated]\n");
+    }
+    bytes.extend(tail);
+    Ok(bytes)
+}
 
 async fn read_output(pipe: impl AsyncRead + Unpin, limit: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -85,8 +117,8 @@ async fn run(args: &[&str], logs: bool) -> Result<String, String> {
     let (status, out, err) = timeout(Duration::from_secs(20), async {
         tokio::try_join!(
             child.wait(),
-            read_output(stdout, if logs { MAX_LOG } else { MAX_OUTPUT }),
-            read_output(stderr, MAX_LOG)
+            read_stream(stdout, logs, if logs { MAX_LOG } else { MAX_OUTPUT }),
+            read_stream(stderr, logs, MAX_LOG)
         )
     })
     .await
@@ -455,6 +487,21 @@ mod tests {
             ["Dev Box"]
         );
         assert!(!confirmed("dev box", &["dev_box".into(), "dev_box".into()]));
+    }
+
+    #[tokio::test]
+    async fn oversized_logs_keep_the_tail_but_json_fails_closed() {
+        let mut input = vec![b'x'; 20000];
+        input.extend_from_slice(b"latest");
+        assert_eq!(
+            read_stream(input.as_slice(), true, 6).await.unwrap(),
+            b"[earlier log output truncated]\nlatest"
+        );
+        assert!(read_stream(input.as_slice(), false, 6).await.is_err());
+        assert_eq!(
+            read_stream(&b"latest"[..], true, 6).await.unwrap(),
+            b"latest"
+        );
     }
 
     #[tokio::test]

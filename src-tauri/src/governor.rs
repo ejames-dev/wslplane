@@ -1,7 +1,6 @@
 //! One decision per host-pressure episode, with an independent cooldown.
 //! This module cannot launch WSL. Only the current VM collector gets a request.
 use crate::models::{DistroSnapshot, HostMetrics};
-use crate::providers::is_valid_distro_name;
 use crate::state::SharedState;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -11,6 +10,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 const MAX_AGE: Duration = Duration::from_secs(5);
 const ACK_TIMEOUT: Duration = Duration::from_secs(15);
 const RECOVERY_MARGIN: u8 = 3;
+const MONITOR_ONLY: &str = "Monitoring only. The primary collector has no root control pipe.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +71,7 @@ pub struct Governor {
     // A hold belongs to one uninterrupted stream of qualifying VM samples.
     hold: Option<(String, Instant)>,
     last_vm: Option<Instant>,
+    uncontrolled: Option<String>,
     simulated: bool,
     latched: bool,
     cooldown_until: Option<Instant>,
@@ -160,6 +161,7 @@ impl Governor {
             .last_vm
             .map_or(true, |at| now.duration_since(at) > MAX_AGE)
         {
+            self.uncontrolled = None;
             self.pause("Waiting for fresh VM telemetry.");
         }
         if !fresh(now_ms, host.ts_ms)
@@ -176,10 +178,17 @@ impl Governor {
             self.latched = false;
         }
         if !host.wsl_running || host.running_distros.is_empty() {
+            self.uncontrolled = None;
             self.pause("Waiting for a running WSL distro.");
             return false;
         }
-        if self.pending.is_some() {
+        if self
+            .uncontrolled
+            .as_ref()
+            .is_some_and(|name| host.running_distros.contains(name))
+        {
+            self.pause(MONITOR_ONLY);
+        } else if self.pending.is_some() {
             self.pause("Waiting for the collector to confirm reclaim.");
         } else if let Some(until) = self.cooldown_until.filter(|end| *end > now) {
             self.pause(&format!(
@@ -217,11 +226,13 @@ impl Governor {
                 });
             }
         }
+        self.uncontrolled = None;
         if !self.observe_host(host, now, now_ms) {
             return None;
         }
+        // The host binds this name to a running collector. It never enters the request.
         if !sample.is_root
-            || !is_valid_distro_name(&sample.distro)
+            || sample.distro.trim().is_empty()
             || !host.running_distros.contains(&sample.distro)
         {
             self.pause("Waiting for a running distro with a root collector.");
@@ -279,6 +290,21 @@ impl Governor {
         } else {
             None
         }
+    }
+}
+
+/// Fallback telemetry is real, but the default-user launch has no control pipe.
+/// Keep this separate from on_sample so it can never register a reclaim attempt.
+pub(crate) async fn observe_uncontrolled(state: &SharedState, sample: &DistroSnapshot) {
+    let mut guard = state.inner.write().await;
+    let governor = &mut guard.governor;
+    if sample.vm.is_some() && fresh(crate::watcher::now_ms(), sample.ts_ms) {
+        governor.last_vm = Some(Instant::now());
+        governor.uncontrolled = Some(sample.distro.clone());
+        governor.pause(MONITOR_ONLY);
+    } else {
+        governor.uncontrolled = None;
+        governor.pause("Waiting for fresh VM telemetry.");
     }
 }
 
@@ -443,6 +469,36 @@ mod tests {
         let mut r = Replay::new(Mode::Off);
         assert!(r.pressure(0).is_none());
         assert!(r.governor.last.is_none());
+    }
+
+    #[test]
+    fn registered_distro_with_spaces_can_use_its_existing_pipe() {
+        let mut r = Replay::new(Mode::Automatic);
+        r.sample.distro = "My Ubuntu".into();
+        r.host.running_distros = vec![r.sample.distro.clone()];
+        assert_eq!(r.pressure(0).as_deref(), Some("drop-page-cache 110000\n"));
+    }
+
+    #[tokio::test]
+    async fn fallback_reports_missing_pipe_without_a_decision() {
+        let state = SharedState::new();
+        let mut r = Replay::new(Mode::Automatic);
+        r.sample.ts_ms = crate::watcher::now_ms();
+        r.sample.is_root = false;
+        state.inner.write().await.governor.rules = r.governor.rules;
+        observe_uncontrolled(&state, &r.sample).await;
+        let mut guard = state.inner.write().await;
+        r.host.host_available_kb = 4_000_000;
+        r.host.ts_ms = r.sample.ts_ms;
+        assert!(!guard
+            .governor
+            .observe_host(&r.host, Instant::now(), r.sample.ts_ms));
+        assert!(guard
+            .governor
+            .status()
+            .reason
+            .contains("no root control pipe"));
+        assert!(guard.governor.hold.is_none() && guard.governor.last.is_none());
     }
 
     #[test]
