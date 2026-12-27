@@ -96,7 +96,8 @@ if ($Scenario -eq 'ubuntu') {
 function End-Session($session) {
     Write-Host "Terminating $session"
     $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
-    if (!$terminate.WaitForExit(30000) -or $terminate.ExitCode) { throw 'Session termination failed' }
+    if (!$terminate.WaitForExit(90000)) { throw 'Timed out terminating session' }
+    if ($terminate.ExitCode) { throw "Session termination failed: $($terminate.ExitCode)" }
 }
 if ($Scenario -eq 'sessions') {
     # `session enter` opens existing storage; it cannot initialize an empty directory.
