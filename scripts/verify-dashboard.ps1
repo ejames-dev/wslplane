@@ -1,5 +1,5 @@
 # Use the Windows accessibility tree to exercise the production WebView2 build.
-param([long]$Handle, [switch]$Edit)
+param([long]$Handle, [switch]$Edit, [string]$Live)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable runner required' }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
@@ -16,7 +16,10 @@ function Find-Control($name, $property = [Windows.Automation.AutomationElement]:
 }
 function Click($name) {
     $control = Find-Control $name
-    Write-Host "Activating $name ($($control.Current.ControlType.ProgrammaticName))"
+    Invoke-Control $control
+}
+function Invoke-Control($control) {
+    Write-Host "Activating $($control.Current.Name) ($($control.Current.ControlType.ProgrammaticName))"
     $pattern = $null
     if ($control.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
         $pattern.Invoke()
@@ -31,6 +34,11 @@ function Click($name) {
 function Editor {
     $box = Find-Control 'wsl' ([Windows.Automation.AutomationElement]::AutomationIdProperty)
     return $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+}
+if ($Live) {
+    $root = Find-Control ([Windows.Automation.ControlType]::Document) ([Windows.Automation.AutomationElement]::ControlTypeProperty)
+    & "$PSScriptRoot/verify-live-ui.ps1" -Check $Live
+    exit 0
 }
 # The header defaults to idle even before the first native telemetry response.
 $null = Find-Control "Distro VM is stopped $([char]0x2014) passive watch active"

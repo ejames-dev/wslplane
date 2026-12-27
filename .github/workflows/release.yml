@@ -149,7 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: ${{ fromJSON(inputs.live_wsl && '["live"]' || '["portable","nsis","msi"]') }}
+        package: ${{ fromJSON(inputs.live_wsl && '["guests","containers"]' || '["portable","nsis","msi"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -182,11 +182,11 @@ jobs:
           name: ${{ steps.previous.outputs.name || needs.build-windows.outputs.preview }}
           path: release-assets
       - name: Exercise live WSL2 guests and session discovery
-        if: matrix.package == 'live'
+        if: inputs.live_wsl
         shell: pwsh
-        run: ./scripts/verify-live.ps1
+        run: ./scripts/verify-windows.ps1 -Package portable -Live ${{ matrix.package }}
       - name: Verify checksums, installation, idle dashboard, editor, tray and removal
-        if: matrix.package != 'live'
+        if: ${{ !inputs.live_wsl }}
         shell: pwsh
         run: ./scripts/verify-windows.ps1 -Package ${{ matrix.package }}
 
