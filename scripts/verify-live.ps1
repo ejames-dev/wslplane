@@ -30,6 +30,11 @@ with tarfile.open(sys.argv[1]) as src, tarfile.open(sys.argv[2], 'w') as dst:
     dst.addfile(entry, io.BytesIO(data))
 '@ | python - $archive "$base\root.tar"
 if ($LASTEXITCODE) { throw 'Could not prepare test filesystem' }
+function Trace-Guests($label) {
+    $running = @(wsl.exe --list --running --quiet)
+    $calls = CliStarts 'wsl.exe'
+    Write-Host "Guest observation $label ($calls app CLI starts): $($running -join ', ')"
+}
 function Dashboard($check) {
     Write-Host "Checking: $check"
     powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/verify-dashboard.ps1" -Handle $Handle -Live $check
@@ -87,6 +92,7 @@ if ($Scenario -eq 'containers') {
 }
 function Verify-DryRun {
     Dashboard 'enable-dry-run'
+    Trace-Guests 'dry-run enabled'
     # This is an isolated hosted runner. Target 28% available for a 30%
     # trigger, keeping at least 2 GiB free. Never attempt to exhaust memory.
     $chunks = [Collections.Generic.List[byte[]]]::new()
@@ -107,6 +113,7 @@ function Verify-DryRun {
         $available = [long]$os.FreePhysicalMemory * 1KB
         if ($available -lt 2GB) { throw 'Available memory below safety floor' }
         Write-Host "Dry run: $([Math]::Round(100*$available/$total,1))% Windows RAM available"
+        Trace-Guests 'before dry run decision'
         Dashboard 'dry-decision'
     } finally {
         $chunks.Clear()
@@ -154,10 +161,15 @@ try {
     if ($LASTEXITCODE) { throw 'Failed to stop first guest' }
     Assert-Collectors PlaneNext
     Dashboard 'handover'
+    Trace-Guests 'before pressure'
     Verify-DryRun
+    Trace-Guests 'after pressure'
     Start-Guest PlaneNoExec
+    Trace-Guests 'after noexec start'
     wsl.exe -d PlaneNoExec --cd / --exec grep -q ' /tmp tmpfs .*noexec' /proc/mounts
     if ($LASTEXITCODE) { throw 'Test guest could not mount private noexec /tmp' }
+    Start-Sleep 5
+    Trace-Guests 'after five seconds'
     Dashboard 'noexec'
     $running = @(wsl.exe --list --running --quiet | ForEach-Object { $_.Trim() })
     if ($LASTEXITCODE -or $running -contains 'PlaneFirst' -or $running -notcontains 'PlaneNext' -or $running -notcontains 'PlaneNoExec') {
