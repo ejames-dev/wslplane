@@ -14,7 +14,10 @@ events and commands exposed by the Windows host daemon (`src-tauri/`).
 - For each distro returned by `wsl.exe --list --running --quiet`, the host pipes
   the executable to `sh -c` over stdin, with no dependency on Windows mounts.
   `agents/linux-agent/stage.sh` uses `mktemp`, checks the received byte count,
-  applies mode `0700` and renames the temporary file into place. The host tries
+  applies mode `0700` and probes the temporary binary with `--help` before
+  renaming it into place. This catches `noexec` on shells where root passes
+  `test -x` despite the mount restriction. The probe exits before sampling or
+  accepting control requests. A failed probe leaves the old file intact. The host tries
   root first, falling back to the default user and a separate `-user` path if
   staging fails. The normal primary launch is:
 
