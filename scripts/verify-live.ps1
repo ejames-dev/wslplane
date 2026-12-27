@@ -60,10 +60,17 @@ if ($Scenario -eq 'containers') {
         Dashboard 'container-actions'
         $after = wslc.exe --session $session container list --all --no-trunc --format json | ConvertFrom-Json
         if ($after.ID -ne $id -or $after.State -ne 'running') { throw 'Container did not return to running' }
+        Start-Sleep 2
+        $closed = CliStarts 'wslc.exe'
+        Start-Sleep 7
+        if (!$closed -or (CliStarts 'wslc.exe') -ne $closed) { throw 'Expected polling only while panel is open' }
         if ((CliStarts 'wsl.exe') -ne 0 -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Unrelated distro query' }
     } finally {
         if ($session) {
             Write-Host "WSLC starts by the app: $(CliStarts 'wslc.exe')"
+            if ($id -match '^[a-f0-9]{64}$') {
+                wslc.exe --session $session container stop $id
+            }
             Write-Host 'Terminating disposable session'
             $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
             if (!$terminate.WaitForExit(30000) -or $terminate.ExitCode) { throw 'Session termination failed' }
@@ -118,10 +125,12 @@ function Start-Guest($name) {
 }
 function Assert-Collectors($primary, $secondary) {
     Wait-Until {
-        $procs = @(Get-CimInstance Win32_Process -Filter "Name='wsl.exe' AND ParentProcessId=$AppId" | Where-Object { $_.CommandLine -like '*--interval*' })
+        $procs = @(Get-CimInstance Win32_Process -Filter "Name='wsl.exe' AND ParentProcessId=$AppId" | Where-Object { $_.CommandLine -match '--exec .*wslplane-collector-v1.* --interval ' -and $_.CommandLine -notmatch '--exec sh ' })
         $main = @($procs | Where-Object { $_.CommandLine -like "*$primary*--governor*" })
         $other = @($procs | Where-Object { $_.CommandLine -like "*$secondary*--no-vm*" })
-        $main.Count -eq 1 -and $other.Count -eq [int][bool]$secondary -and $procs.Count -eq (1 + $other.Count)
+        $ok = $main.Count -eq 1 -and $other.Count -eq [int][bool]$secondary -and $procs.Count -eq (1 + $other.Count)
+        if (!$ok) { Write-Host "Collector counts: total=$($procs.Count) primary=$($main.Count) secondary=$($other.Count)" }
+        $ok
     } "primary $primary, secondary $secondary"
     Write-Host "PASS: single VM collector on $primary; secondary: $secondary"
 }

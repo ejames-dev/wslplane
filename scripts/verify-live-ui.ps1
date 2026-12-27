@@ -67,9 +67,7 @@ switch ($Check) {
     }
     'container-actions' {
         Open-Panel 'WSL containers'
-        Start-Sleep 6
-        $root.FindAll($scope, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'session|wslc|container|planeprobe|stats|events|running|failed' } | Select-Object -Unique -First 14 | Write-Host
-        $null = Match-Name '^planeprobe$'
+        $null = Match-Name '^planeprobe( planeprobe:latest)?$'
         $null = Find-Control 'running'
         $null = Match-Name '[KMG]iB / .*GiB'
         Click 'Logs'
@@ -86,8 +84,10 @@ switch ($Check) {
             else { $null = Find-Control 'running' }
         }
         $null = Match-Name 'Recent events.*\([1-9]'
+        Open-Panel 'WSL containers'
     }
     'rescan-stopped' {
+        Open-Panel 'WSL containers'
         Click 'Rescan sessions'
         $null = Find-Control 'No active container sessions.'
     }
