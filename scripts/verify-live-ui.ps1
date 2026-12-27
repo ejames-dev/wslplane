@@ -20,6 +20,22 @@ function Assert-Memory {
     $null = Match-Name '^Root collector active'
 }
 switch ($Check) {
+    'enable-dry-run' {
+        Open-Panel 'Host-pressure governor'
+        $null = Find-Control 'Start dry run'
+        foreach ($field in @(@('Available RAM (%)','30'),@('Minimum cache (MiB)','64'),@('Sustain for (s)','5'))) {
+            $box = Match-Name ([regex]::Escape($field[0])) -Interactive
+            $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($field[1])
+        }
+        Click 'Start dry run'
+        $null = Match-Name 'Apply dry run'
+    }
+    'dry-decision' {
+        $null = Match-Name 'Dry run .*would drop page cache'
+        Click 'Turn off'
+        $null = Find-Control 'Start dry run'
+        Open-Panel 'Host-pressure governor'
+    }
     'first' {
         $null = Find-Control 'PlaneFirst'
         Assert-Memory
@@ -47,6 +63,8 @@ switch ($Check) {
     }
     'container-actions' {
         Open-Panel 'WSL containers'
+        Start-Sleep 6
+        $root.FindAll($scope, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'session|wslc|container|planeprobe|stats|events|running|failed' } | Select-Object -Unique -First 14 | Write-Host
         $null = Find-Control 'planeprobe'
         $null = Find-Control 'running'
         $null = Match-Name '[KMG]iB / .*GiB'

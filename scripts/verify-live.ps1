@@ -63,6 +63,7 @@ if ($Scenario -eq 'containers') {
         if ((CliStarts 'wsl.exe') -ne 0 -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Unrelated distro query' }
     } finally {
         if ($session) {
+            Write-Host "WSLC starts by the app: $(CliStarts 'wslc.exe')"
             Write-Host 'Terminating disposable session'
             wslc.exe --session $session system session terminate
             if ($LASTEXITCODE) { throw 'Session termination failed' }
@@ -76,6 +77,35 @@ if ($Scenario -eq 'containers') {
     if ((CliStarts 'wslc.exe') -ne $before -or (Get-Process vmmem* -ErrorAction Ignore)) { throw 'Woke a stopped session' }
     Write-Host 'PASS: stopped session stays cold'
     return
+}
+function Verify-DryRun {
+    Dashboard 'enable-dry-run'
+    # This is an isolated hosted runner. Target 28% available for a 30%
+    # trigger, keeping at least 2 GiB free. Never attempt to exhaust memory.
+    $chunks = [Collections.Generic.List[byte[]]]::new()
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $total = [long]$os.TotalVisibleMemorySize * 1KB
+        $target = [long]($total * 0.28)
+        if ($target -lt 2GB) { throw 'Runner too small for controlled pressure' }
+        $deadline = [DateTime]::UtcNow.AddSeconds(40)
+        while (([long]$os.FreePhysicalMemory * 1KB) -gt $target) {
+            if ($chunks.Count -ge 80 -or [DateTime]::UtcNow -ge $deadline -or
+                ([long]$os.FreeVirtualMemory * 1KB) -lt 2560MB) { throw 'Pressure safety budget reached' }
+            $chunk = [byte[]]::new(128MB)
+            for ($i=0; $i -lt $chunk.Length; $i+=4096) { $chunk[$i] = 1 }
+            $chunks.Add($chunk)
+            $os = Get-CimInstance Win32_OperatingSystem
+        }
+        $available = [long]$os.FreePhysicalMemory * 1KB
+        if ($available -lt 2GB) { throw 'Available memory below safety floor' }
+        Write-Host "Dry run: $([Math]::Round(100*$available/$total,1))% Windows RAM available"
+        Dashboard 'dry-decision'
+    } finally {
+        $chunks.Clear()
+        $chunk = $null
+        [GC]::Collect()
+    }
 }
 $created = @()
 function Start-Guest($name) {
@@ -114,6 +144,7 @@ try {
     if ($LASTEXITCODE) { throw 'Failed to stop first guest' }
     Assert-Collectors PlaneNext
     Dashboard 'handover'
+    Verify-DryRun
     Start-Guest PlaneNoExec
     wsl.exe -d PlaneNoExec --cd / --exec grep -q ' /tmp tmpfs .*noexec' /proc/mounts
     if ($LASTEXITCODE) { throw 'Test guest could not mount private noexec /tmp' }

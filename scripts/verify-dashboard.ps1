@@ -24,7 +24,9 @@ function Invoke-Control($control) {
     if ($control.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
         $pattern.Invoke()
     } elseif ($control.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
-        $pattern.Expand()
+        if ($pattern.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
+            $pattern.Collapse()
+        } else { $pattern.Expand() }
     } else {
         $control.SetFocus()
         [Windows.Forms.SendKeys]::SendWait('{ENTER}')
