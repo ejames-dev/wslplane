@@ -10,10 +10,7 @@ Write-Host "Testing $env:PACKAGE_SHA on $env:ImageOS $env:ImageVersion ($([Envir
 wsl.exe --version
 if (Get-Command wslc.exe -ErrorAction Ignore) {
     wslc.exe --version
-    wslc.exe system --help
-    wslc.exe --help | Select-String session
-    wslc.exe system info --format json
-    wslc.exe import --help
+    wslc.exe system session enter --help
 } else { Write-Warning 'wslc.exe unavailable' }
 $base = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\PlaneLive").FullName
 $archive = "$base\root.tar.gz"
@@ -43,4 +40,15 @@ try {
     wsl.exe --list --verbose
 } finally {
     foreach ($name in $created) { wsl.exe --unregister $name }
+}
+
+if (Get-Command wslc.exe -ErrorAction Ignore) {
+    wslc.exe import "$base\root.tar" planeprobe:latest
+    wslc.exe system info --format json
+    Get-Process vmmem* | Select-Object ProcessName,Id | Format-Table
+    wslc.exe run --name testprobe -d planeprobe:latest /bin/sh -c 'echo probe; exec sleep 300'
+    wslc.exe system info --format json
+    Get-Process vmmem* | Select-Object ProcessName,Id | Format-Table
+    wslc.exe container list --all --no-trunc --format json
+    wslc.exe container stats --no-trunc --format json
 }
