@@ -97,12 +97,20 @@ function End-Session($session) {
     if (!$terminate.WaitForExit(30000) -or $terminate.ExitCode) { throw 'Session termination failed' }
 }
 if ($Scenario -eq 'sessions') {
-    # Seed one persistent session and one named ephemeral session in a separate console.
+    # `session enter` opens existing storage; it cannot initialize an empty directory.
+    $storage = "$env:LOCALAPPDATA\wslc\sessions"
+    if (Test-Path $storage) { throw 'Expected no existing session storage' }
     wslc.exe import "$base\root.tar" planeprobe:latest
     if ($LASTEXITCODE) { throw 'Local import failed' }
     $sessions = @((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions)
     if ($sessions.Count -ne 1) { throw 'Expected a single test session' }
     $first = $sessions[0].Name
+    if ($first -notmatch '^wslc-cli-[a-z0-9_-]+$') { throw 'Unexpected default session name' }
+    End-Session $first
+    Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'fixture storage release'
+    Move-Item -LiteralPath "$storage\$first" -Destination "$base\second"
+    wslc.exe import "$base\root.tar" planeprobe:latest
+    if ($LASTEXITCODE) { throw 'Default session initialization failed' }
     $second = 'zz-plane-alt'
     $ids = @{}
     try {
@@ -125,9 +133,6 @@ exit $code
             ((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions.Name -contains $second)
         } 'second session'
         Get-Process vmmem* | Select-Object -ExpandProperty ProcessName
-        Write-Host 'Importing in secondary'
-        wslc.exe --session $second import "$base\root.tar" planeprobe:latest
-        if ($LASTEXITCODE) { throw 'Secondary import failed' }
         foreach ($entry in @(@($first,'plane-a'),@($second,'plane-b'))) {
             $id = wslc.exe --session $entry[0] run --name $entry[1] -d planeprobe:latest /bin/sh -c "echo $($entry[1])-ready; exec sleep 600"
             if ($LASTEXITCODE -or $id -notmatch '^[a-f0-9]{64}$') { throw 'Fixture start failed' }
