@@ -107,10 +107,21 @@ if ($Scenario -eq 'sessions') {
     $ids = @{}
     try {
         Write-Host 'Entering second session'
-        $null = New-Item -ItemType Directory -Path "$base\second"
-        $shell = Start-Process wslc.exe -ArgumentList "system session enter --name $second `"$base\second`"" -WindowStyle Hidden -PassThru
+        # session enter needs an interactive console, not a workflow stdin pipe.
+        @'
+$base = "$env:RUNNER_TEMP\PlaneLive"
+wslc.exe system session enter --name zz-plane-alt "$base\second"
+$code = $LASTEXITCODE
+$raw = $Host.UI.RawUI
+$screen = $raw.GetBufferContents([Management.Automation.Host.Rectangle]::new(0,0,$raw.BufferSize.Width-1,20))
+for ($i = 0; $i -lt 21; $i++) {
+    (-join (0..($raw.BufferSize.Width-1) | ForEach-Object { $screen[$i,$_].Character })).TrimEnd() >> "$base\console.txt"
+}
+exit $code
+'@ | Set-Content "$base\enter.ps1"
+        $shell = Start-Process powershell.exe -ArgumentList "-NoProfile -File `"$base\enter.ps1`"" -WindowStyle Hidden -PassThru
         Wait-Until {
-            if ($shell.HasExited) { throw "Temporary session exited: $($shell.ExitCode)" }
+            if ($shell.HasExited) { Get-Content "$base\console.txt" -ErrorAction Ignore | Write-Host; throw "Temporary session exited: $($shell.ExitCode)" }
             ((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions.Name -contains $second)
         } 'second session'
         Get-Process vmmem* | Select-Object -ExpandProperty ProcessName
