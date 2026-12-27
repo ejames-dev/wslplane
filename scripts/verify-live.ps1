@@ -157,6 +157,10 @@ try {
     if ($LASTEXITCODE) { throw 'Failed to create cache fixture' }
     Assert-Collectors PlaneFirst PlaneNext
     Dashboard 'two-roots'
+    # Hosted runner services can independently invoke the default distro.
+    # Keep it on the survivor so a runner probe cannot restart the stopped fixture.
+    wsl.exe --set-default PlaneNext
+    if ($LASTEXITCODE) { throw 'Cannot select the disposable runner default' }
     wsl.exe --terminate PlaneFirst
     if ($LASTEXITCODE) { throw 'Failed to stop first guest' }
     Assert-Collectors PlaneNext
