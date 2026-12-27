@@ -23,6 +23,16 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  pressure-control:
+    if: inputs.live_wsl == 'containers'
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Exercise live Windows idle control without launching WSLPlane
+        run: ./scripts/wsl-control.ps1 -Scenario guests
   verify-collector:
     if: ${{ !inputs.preview_run }}
     uses: ./.github/workflows/collector.yml

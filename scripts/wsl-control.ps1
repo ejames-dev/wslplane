@@ -1,0 +1,173 @@
+# Opt-in integration test. Never import, launch, or terminate a developer's distros.
+param([ValidateSet('guests','containers')]$Scenario, [long]$Handle, [int]$AppId)
+$ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+    throw 'Disposable hosted Windows runner required'
+}
+if (Get-Process vmmem* -ErrorAction Ignore) { throw 'Expected an idle Windows runner' }
+$env:WSL_UTF8 = '1'
+$null = Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName='wsl.exe'" -SourceIdentifier WslStarts
+if (!$env:PACKAGE_SHA) { $env:PACKAGE_SHA = $env:GITHUB_SHA }
+Write-Host "Testing $env:PACKAGE_SHA on $env:ImageOS $env:ImageVersion ($([Environment]::OSVersion.Version))"
+wsl.exe --version
+if (Get-Command wslc.exe -ErrorAction Ignore) {
+    wslc.exe --version
+    if ($LASTEXITCODE) { throw 'Cannot get CLI version' }
+} else { throw 'wslc.exe unavailable' }
+$base = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\PlaneLive").FullName
+$archive = "$base\root.tar.gz"
+Invoke-WebRequest 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.2-x86_64.tar.gz' -OutFile $archive
+if ((Get-FileHash $archive).Hash -ne '412454ed98025ad9cd910d13f3d448b184e81502baa83180e89f98d0f13674be') { throw 'Bad Alpine image digest' }
+# Add the automount setting before first boot. Keep Linux symlinks inside the tar.
+@'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1]) as src, tarfile.open(sys.argv[2], 'w') as dst:
+    for member in src:
+        if member.name.lstrip('./') != 'etc/wsl.conf':
+            dst.addfile(member, src.extractfile(member) if member.isfile() else None)
+    data = b'[automount]\nenabled=false\n[interop]\nappendWindowsPath=false\n'
+    entry = tarfile.TarInfo('etc/wsl.conf')
+    entry.size = len(data)
+    dst.addfile(entry, io.BytesIO(data))
+'@ | python - $archive "$base\root.tar"
+if ($LASTEXITCODE) { throw 'Could not prepare test filesystem' }
+function Trace-Guests($label) {
+    $running = @(wsl.exe --list --running --quiet)
+    $calls = CliStarts 'wsl.exe'
+    Write-Host "Guest observation $label ($calls app CLI starts): $($running -join ', ')"
+}
+function Dashboard($check) {
+    Write-Host "Checking: $check"
+    powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/verify-dashboard.ps1" -Handle $Handle -Live $check
+    if ($LASTEXITCODE) { throw "Dashboard check failed: $check" }
+    Write-Host "PASS: $check"
+}
+function CliStarts($exe) {
+    @(Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | Where-Object {
+        $_.SourceEventArgs.NewEvent.ParentProcessID -eq $AppId -and $_.SourceEventArgs.NewEvent.ProcessName -eq $exe
+    }).Count
+}
+if ($Scenario -eq 'containers') {
+    # Create the runner's first session explicitly via a local image import.
+    $session = $null
+    try {
+        wslc.exe import "$base\root.tar" planeprobe:latest
+        if ($LASTEXITCODE) { throw 'Local container import failed' }
+        $sessions = @((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions)
+        if ($sessions.Count -ne 1) { throw 'Expected just the imported session' }
+        $session = $sessions[0].Name
+        Write-Host "Starting test container"
+        $id = wslc.exe --session $session run --name planeprobe -d planeprobe:latest /bin/sh -c 'echo plane-ready; exec sleep 600'
+        if ($LASTEXITCODE -or $id -notmatch '^[a-f0-9]{64}$') { throw 'Cannot start test container' }
+        Write-Host "Checking CLI stats"
+        $listing = wslc.exe --session $session container list --all --no-trunc --format json | ConvertFrom-Json
+        $stats = wslc.exe --session $session container stats --no-trunc --format json | ConvertFrom-Json
+        if ($listing.ID -ne $id -or $listing.State -ne 'running' -or $stats.ID -ne $id -or $stats.PIDs -ne 1) { throw 'Unexpected CLI telemetry' }
+        Dashboard 'container-actions'
+        $after = wslc.exe --session $session container list --all --no-trunc --format json | ConvertFrom-Json
+        if ($after.ID -ne $id -or $after.State -ne 'running') { throw 'Container did not return to running' }
+        Start-Sleep 2
+        $closed = CliStarts 'wslc.exe'
+        Start-Sleep 7
+        if (!$closed -or (CliStarts 'wslc.exe') -ne $closed) { throw 'Expected polling only while panel is open' }
+        if ((CliStarts 'wsl.exe') -ne 0 -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Unrelated distro query' }
+    } finally {
+        if ($session) {
+            Write-Host "WSLC starts by the app: $(CliStarts 'wslc.exe')"
+            if ($id -match '^[a-f0-9]{64}$') {
+                wslc.exe --session $session container stop $id
+            }
+            Write-Host 'Terminating disposable session'
+            $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
+            if (!$terminate.WaitForExit(30000) -or $terminate.ExitCode) { throw 'Session termination failed' }
+        }
+    }
+    Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'container VM termination'
+    Start-Sleep 2
+    $before = CliStarts 'wslc.exe'
+    Dashboard 'rescan-stopped'
+    Start-Sleep 7
+    if ((CliStarts 'wslc.exe') -ne $before -or (Get-Process vmmem* -ErrorAction Ignore)) { throw 'Woke a stopped session' }
+    Write-Host 'PASS: stopped session stays cold'
+    return
+}
+function Verify-DryRun {
+    if (Get-Process wslplane -ErrorAction Ignore) { throw 'Unexpected app in control arm' }
+    Trace-Guests 'dry-run enabled'
+    # This is an isolated hosted runner. Target 28% available for a 30%
+    # trigger, keeping at least 2 GiB free. Never attempt to exhaust memory.
+    $chunks = [Collections.Generic.List[byte[]]]::new()
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $total = [long]$os.TotalVisibleMemorySize * 1KB
+        $target = [long]($total * 0.28)
+        if ($target -lt 2GB) { throw 'Runner too small for controlled pressure' }
+        $deadline = [DateTime]::UtcNow.AddSeconds(40)
+        while (([long]$os.FreePhysicalMemory * 1KB) -gt $target) {
+            if ($chunks.Count -ge 80 -or [DateTime]::UtcNow -ge $deadline -or
+                ([long]$os.FreeVirtualMemory * 1KB) -lt 2560MB) { throw 'Pressure safety budget reached' }
+            $chunk = [byte[]]::new(128MB)
+            for ($i=0; $i -lt $chunk.Length; $i+=4096) { $chunk[$i] = 1 }
+            $chunks.Add($chunk)
+            $os = Get-CimInstance Win32_OperatingSystem
+        }
+        $available = [long]$os.FreePhysicalMemory * 1KB
+        if ($available -lt 2GB) { throw 'Available memory below safety floor' }
+        Write-Host "Dry run: $([Math]::Round(100*$available/$total,1))% Windows RAM available"
+        Trace-Guests 'before dry run decision'
+        Start-Sleep 8
+    } finally {
+        $chunks.Clear()
+        $chunk = $null
+        [GC]::Collect()
+    }
+}
+$created = @()
+function Start-Guest($name) {
+    # Mount synchronously as the first operation in this disposable guest.
+    if ($name -eq 'PlaneNoExec') {
+        wsl.exe -d $name --cd / --exec mount -t tmpfs -o noexec,size=4m tmpfs /tmp
+        if ($LASTEXITCODE) { throw 'Could not mount noexec /tmp' }
+    }
+    $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec sleep 600" -PassThru
+    wsl.exe -d $name --cd / --exec sh -ec 'uname -r; ! command -v python3 && ! command -v python && ! grep -q " /mnt/c " /proc/mounts'
+    if ($LASTEXITCODE -or $keeper.HasExited) { throw 'Expected Python-free guest without Windows mounts' }
+}
+function Assert-Collectors($primary, $secondary) {
+    Wait-Until {
+        $procs = @(Get-CimInstance Win32_Process -Filter "Name='wsl.exe' AND ParentProcessId=$AppId" | Where-Object { $_.CommandLine -match '--exec .*wslplane-collector-v1.* --interval ' -and $_.CommandLine -notmatch '--exec sh ' })
+        $main = @($procs | Where-Object { $_.CommandLine -like "*$primary*--governor*" })
+        $other = @($procs | Where-Object { $_.CommandLine -like "*$secondary*--no-vm*" })
+        $ok = $main.Count -eq 1 -and $other.Count -eq [int][bool]$secondary -and $procs.Count -eq (1 + $other.Count)
+        $ok
+    } "primary $primary, secondary $secondary"
+    Write-Host "PASS: single VM collector on $primary; secondary: $secondary"
+}
+try {
+    foreach ($name in 'PlaneFirst','PlaneNext','PlaneNoExec') {
+        wsl.exe --import $name "$base\$name" "$base\root.tar" --version 2
+        if ($LASTEXITCODE) { throw 'WSL2 import failed' }
+        $created += $name
+    }
+    Start-Guest PlaneFirst
+    Start-Guest PlaneNext
+    wsl.exe -d PlaneNext --cd / --exec dd if=/dev/zero of=/fixture bs=1M count=128
+    wsl.exe --terminate PlaneFirst
+    if ($LASTEXITCODE) { throw 'Failed to stop first guest' }
+    Start-Sleep 3
+    Trace-Guests 'no app: after termination'
+    Start-Sleep 7
+    Trace-Guests 'no app: baseline'
+    Verify-DryRun
+    Trace-Guests 'no app: after pressure'
+    Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | ForEach-Object {
+        $ev = $_.SourceEventArgs.NewEvent
+        $source = Get-Process -Id $ev.ParentProcessId -ErrorAction Ignore
+        Write-Host "WSL start: $($_.TimeGenerated.ToString('HH:mm:ss.fff')) parent: $($source.ProcessName)"
+    }
+} finally {
+    foreach ($name in $created) {
+        wsl.exe --unregister $name
+        if ($LASTEXITCODE) { Write-Warning "Runner cleanup failed for $name" }
+    }
+}
