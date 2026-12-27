@@ -106,7 +106,7 @@ export function App() {
           <div>
             <div className="brand-row">
               <h1 className="brand-title">WSLPlane</h1>
-              <span className="version-tag mono">v{version}</span>
+              <span className="version-tag mono">{`v${version}`}</span>
             </div>
             <p className="brand-sub">WSL2 Memory X-Ray &amp; Workload Control Plane</p>
           </div>

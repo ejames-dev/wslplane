@@ -116,6 +116,7 @@ if ($Scenario -eq 'sessions') {
     if ($LASTEXITCODE) { throw 'Default session initialization failed' }
     $second = 'zz-plane-alt'
     $ids = @{}
+    $verified = $false
     try {
         Write-Host 'Entering second session'
         # session enter needs an interactive console, not a workflow stdin pipe.
@@ -161,12 +162,20 @@ if ($Scenario -eq 'sessions') {
         if (Get-Process "vmmem$second" -ErrorAction Ignore) { throw 'Stopped session returned' }
         Dashboard 'recover-session'
         if ((CliStarts 'wsl.exe') -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Distro query in container-only test' }
+        $verified = $true
     } finally {
+        $failed = @()
         foreach ($name in @($second,$first)) {
-            if (!(Get-Process "vmmem$name" -ErrorAction Ignore)) { continue }
-            if ($ids[$name]) { wslc.exe --session $name container stop $ids[$name] }
-            End-Session $name
+            try {
+                if (!(Get-Process "vmmem$name" -ErrorAction Ignore)) { continue }
+                if ($ids[$name]) { wslc.exe --session $name container stop $ids[$name] }
+                End-Session $name
+            } catch {
+                Write-Warning "Cleanup failed for ${name}: $_"
+                $failed += $name
+            }
         }
+        if ($verified -and $failed.Count) { throw "Session cleanup failed: $failed" }
     }
     Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'session cleanup'
     return
@@ -174,6 +183,7 @@ if ($Scenario -eq 'sessions') {
 if ($Scenario -eq 'containers') {
     # Create the runner's first session explicitly via a local image import.
     $session = $null
+    $verified = $false
     try {
         wslc.exe import "$base\root.tar" planeprobe:latest
         if ($LASTEXITCODE) { throw 'Local container import failed' }
@@ -195,13 +205,17 @@ if ($Scenario -eq 'containers') {
         Start-Sleep 7
         if (!$closed -or (CliStarts 'wslc.exe') -ne $closed) { throw 'Expected polling only while panel is open' }
         if ((CliStarts 'wsl.exe') -ne 0 -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Unrelated distro query' }
+        $verified = $true
     } finally {
         if ($session) {
             Write-Host "WSLC starts by the app: $(CliStarts 'wslc.exe')"
             if ($id -match '^[a-f0-9]{64}$') {
                 wslc.exe --session $session container stop $id
             }
-            End-Session $session
+            try { End-Session $session } catch {
+                if ($verified) { throw }
+                Write-Warning "Cleanup failed for ${session}: $_"
+            }
         }
     }
     Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'container VM termination'

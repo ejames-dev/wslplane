@@ -55,5 +55,12 @@ export function assessDisk(
       ? "Review sparse mode and offline compaction."
       : "Review offline compaction.";
   }
-  return { running, root, gap, alert };
+  // Only substitute a fresh device size when Windows cannot read the VHDX.
+  // Keep the source label with the value, even for a partial disk scan.
+  const device = root?.device_bytes;
+  const capacity =
+    disk.virtual_bytes == null && device != null && Number.isSafeInteger(device) && device > 0
+      ? { label: "Linux device capacity", bytes: device }
+      : { label: "VHDX capacity", bytes: disk.virtual_bytes };
+  return { running, root, gap, alert, capacity };
 }

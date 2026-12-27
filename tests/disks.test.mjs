@@ -73,3 +73,22 @@ test("missing, invalid and stale measurements suppress alerts", () => {
   }
   assert.equal(check({}, sample, host, now - 70_001).gap, null);
 });
+
+test("a locked VHDX can show a fresh Linux device size but not a gap", () => {
+  const locked = { kind: null, virtual_bytes: null };
+  const frame = { ...sample, root_fs: { ...sample.root_fs, device_bytes: 1001 * gib } };
+  const result = check(locked, frame);
+  assert.deepEqual(result.capacity, { label: "Linux device capacity", bytes: 1001 * gib });
+  assert.equal(result.gap, null);
+  assert.equal(result.alert, null);
+  assert.deepEqual(check({}, frame).capacity, { label: "VHDX capacity", bytes: 1024 * gib });
+  for (const invalid of [
+    sample,
+    { ...frame, ts_ms: now - 10_001 },
+    { ...frame, distro: "Debian" },
+    { ...frame, root_fs: { ...frame.root_fs, device_bytes: -1 } },
+  ]) {
+    assert.deepEqual(check(locked, invalid).capacity, { label: "VHDX capacity", bytes: null });
+  }
+  assert.equal(check(locked, frame, { ...host, wsl_running: false }).capacity.bytes, null);
+});
