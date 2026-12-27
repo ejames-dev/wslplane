@@ -31,6 +31,7 @@ with tarfile.open(sys.argv[1]) as src, tarfile.open(sys.argv[2], 'w') as dst:
 '@ | python - $archive "$base\root.tar"
 if ($LASTEXITCODE) { throw 'Could not prepare test filesystem' }
 function Dashboard($check) {
+    Write-Host "Checking: $check"
     powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/verify-dashboard.ps1" -Handle $Handle -Live $check
     if ($LASTEXITCODE) { throw "Dashboard check failed: $check" }
     Write-Host "PASS: $check"
@@ -49,8 +50,10 @@ if ($Scenario -eq 'containers') {
         $sessions = @((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions)
         if ($sessions.Count -ne 1) { throw 'Expected just the imported session' }
         $session = $sessions[0].Name
+        Write-Host "Starting test container"
         $id = wslc.exe --session $session run --name planeprobe -d planeprobe:latest /bin/sh -c 'echo plane-ready; exec sleep 600'
         if ($LASTEXITCODE -or $id -notmatch '^[a-f0-9]{64}$') { throw 'Cannot start test container' }
+        Write-Host "Checking CLI stats"
         $listing = wslc.exe --session $session container list --all --no-trunc --format json | ConvertFrom-Json
         $stats = wslc.exe --session $session container stats --no-trunc --format json | ConvertFrom-Json
         if ($listing.ID -ne $id -or $listing.State -ne 'running' -or $stats.ID -ne $id -or $stats.PIDs -ne 1) { throw 'Unexpected CLI telemetry' }
@@ -59,7 +62,11 @@ if ($Scenario -eq 'containers') {
         if ($after.ID -ne $id -or $after.State -ne 'running') { throw 'Container did not return to running' }
         if ((CliStarts 'wsl.exe') -ne 0 -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Unrelated distro query' }
     } finally {
-        if ($session) { wslc.exe --session $session system session terminate }
+        if ($session) {
+            Write-Host 'Terminating disposable session'
+            wslc.exe --session $session system session terminate
+            if ($LASTEXITCODE) { throw 'Session termination failed' }
+        }
     }
     Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'container VM termination'
     Start-Sleep 2
@@ -72,7 +79,10 @@ if ($Scenario -eq 'containers') {
 }
 $created = @()
 function Start-Guest($name) {
-    $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec sleep 600" -PassThru
+    $command = if ($name -eq 'PlaneNoExec') {
+        'sh -ec "mount -t tmpfs -o noexec,size=4m tmpfs /tmp; exec sleep 600"'
+    } else { 'sleep 600' }
+    $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec $command" -PassThru
     wsl.exe -d $name --cd / --exec sh -ec 'uname -r; ! command -v python3 && ! command -v python && ! grep -q " /mnt/c " /proc/mounts'
     if ($LASTEXITCODE -or $keeper.HasExited) { throw 'Expected Python-free guest without Windows mounts' }
 }
@@ -105,7 +115,7 @@ try {
     Assert-Collectors PlaneNext
     Dashboard 'handover'
     Start-Guest PlaneNoExec
-    wsl.exe -d PlaneNoExec --cd / --exec mount -t tmpfs -o noexec,size=4m tmpfs /tmp
+    wsl.exe -d PlaneNoExec --cd / --exec grep -q ' /tmp tmpfs .*noexec' /proc/mounts
     if ($LASTEXITCODE) { throw 'Test guest could not mount private noexec /tmp' }
     Dashboard 'noexec'
     Assert-Collectors PlaneNext

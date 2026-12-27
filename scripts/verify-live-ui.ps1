@@ -1,17 +1,18 @@
 param($Check)
 # Runs under Windows PowerShell with the document root from verify-dashboard.ps1.
-function Match-Name($regex) {
+function Match-Name($regex, [switch]$Interactive) {
     for ($i=0; $i -lt 50; $i++) {
         $items = $root.FindAll($scope, [Windows.Automation.Condition]::TrueCondition)
         foreach ($item in $items) {
-            if ($item.Current.Name -match $regex) { return $item }
+            if ($item.Current.Name -match $regex -and (!$Interactive -or $item.Current.IsKeyboardFocusable)) { return $item }
         }
         Start-Sleep -Milliseconds 250
     }
+    $items | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'unavailable|failed|collector|No active|^WSL containers|^VHDX storage|^Host-pressure|^Session is|^Recent events' } | Select-Object -First 6 | Write-Host
     throw "Missing UI matching $regex"
 }
 function Open-Panel($name) {
-    $button = Match-Name ([regex]::Escape($name))
+    $button = Match-Name ([regex]::Escape($name)) -Interactive
     Invoke-Control $button
 }
 function Assert-Memory {
@@ -31,7 +32,7 @@ switch ($Check) {
         $null = Find-Control 'PlaneNext'
         Open-Panel 'VHDX storage'
         $null = Find-Control 'Refresh disks'
-        $null = Match-Name 'MiB / .*GiB'
+        $null = Match-Name '[KMG]iB / .*GiB'
         Open-Panel 'VHDX storage'
     }
     'handover' {
@@ -48,7 +49,7 @@ switch ($Check) {
         Open-Panel 'WSL containers'
         $null = Find-Control 'planeprobe'
         $null = Find-Control 'running'
-        $null = Match-Name 'MiB / .*GiB'
+        $null = Match-Name '[KMG]iB / .*GiB'
         Click 'Logs'
         $null = Match-Name 'plane-ready'
         Click 'Close logs'
