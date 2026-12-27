@@ -48,9 +48,11 @@ function Dashboard($check) {
     if ($LASTEXITCODE) { throw "Dashboard check failed: $check" }
     Write-Host "PASS: $check"
 }
-function CliStarts($exe) {
+function CliStarts($exe, [long]$since = 0) {
     @(Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | Where-Object {
-        $_.SourceEventArgs.NewEvent.ParentProcessID -eq $AppId -and $_.SourceEventArgs.NewEvent.ProcessName -eq $exe
+        $_.SourceEventArgs.NewEvent.ParentProcessID -eq $AppId -and
+        $_.SourceEventArgs.NewEvent.ProcessName -eq $exe -and
+        [long]$_.SourceEventArgs.NewEvent.TIME_CREATED -ge $since
     }).Count
 }
 if ($Scenario -eq 'ubuntu') {
@@ -116,20 +118,9 @@ if ($Scenario -eq 'sessions') {
     try {
         Write-Host 'Entering second session'
         # session enter needs an interactive console, not a workflow stdin pipe.
-        @'
-$base = "$env:RUNNER_TEMP\PlaneLive"
-wslc.exe system session enter --name zz-plane-alt "$base\second"
-$code = $LASTEXITCODE
-$raw = $Host.UI.RawUI
-$screen = $raw.GetBufferContents([Management.Automation.Host.Rectangle]::new(0,0,$raw.BufferSize.Width-1,20))
-for ($i = 0; $i -lt 21; $i++) {
-    (-join (0..($raw.BufferSize.Width-1) | ForEach-Object { $screen[$i,$_].Character })).TrimEnd() >> "$base\console.txt"
-}
-exit $code
-'@ | Set-Content "$base\enter.ps1"
-        $shell = Start-Process powershell.exe -ArgumentList "-NoProfile -File `"$base\enter.ps1`"" -WindowStyle Hidden -PassThru
+        $shell = Start-Process wslc.exe -ArgumentList "system session enter --name $second `"$base\second`"" -WindowStyle Hidden -PassThru
         Wait-Until {
-            if ($shell.HasExited) { Get-Content "$base\console.txt" -ErrorAction Ignore | Write-Host; throw "Temporary session exited: $($shell.ExitCode)" }
+            if ($shell.HasExited) { throw "Temporary session exited: $($shell.ExitCode)" }
             ((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions.Name -contains $second)
         } 'second session'
         Get-Process vmmem* | Select-Object -ExpandProperty ProcessName
@@ -143,15 +134,21 @@ exit $code
         wslc.exe --session $second container stop $ids[$second]
         if ($LASTEXITCODE) { throw 'Cannot stop secondary fixture' }
         Dashboard 'selected-exited'
-        $poll = CliStarts 'wslc.exe'
-        Wait-Until { (CliStarts 'wslc.exe') -gt $poll } 'poll before concurrent shutdown'
+        # Start termination on the next discovery rather than an earlier queued event.
+        $poll = [DateTime]::UtcNow.ToFileTimeUtc()
+        Wait-Until { (CliStarts 'wslc.exe' $poll) -gt 0 } 'active polling before shutdown'
         End-Session $second
         $ids.Remove($second)
         Wait-Until { !(Get-Process "vmmem$second" -ErrorAction Ignore) } 'secondary VM exit'
         Dashboard 'lost-session'
-        $before = CliStarts 'wslc.exe'
-        Start-Sleep 7
-        if ((CliStarts 'wslc.exe') -ne $before -or (Get-Process "vmmem$second" -ErrorAction Ignore)) { throw 'Session polling did not pause' }
+        # Win32_ProcessStartTrace is delivered in batches. Compare creation times,
+        # not delivery times, to exclude the discovery that reported the loss.
+        $paused = [DateTime]::UtcNow.ToFileTimeUtc()
+        Start-Sleep 8
+        $starts = CliStarts 'wslc.exe' $paused
+        Write-Host "CLI launches after session loss: $starts"
+        if ($starts) { throw 'Session polling did not pause' }
+        if (Get-Process "vmmem$second" -ErrorAction Ignore) { throw 'Stopped session returned' }
         Dashboard 'recover-session'
         if ((CliStarts 'wsl.exe') -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Distro query in container-only test' }
     } finally {
