@@ -10,7 +10,10 @@ Write-Host "Testing $env:PACKAGE_SHA on $env:ImageOS $env:ImageVersion ($([Envir
 wsl.exe --version
 if (Get-Command wslc.exe -ErrorAction Ignore) {
     wslc.exe --version
-    wslc.exe session --help
+    wslc.exe system --help
+    wslc.exe --help | Select-String session
+    wslc.exe system info --format json
+    wslc.exe import --help
 } else { Write-Warning 'wslc.exe unavailable' }
 $base = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\PlaneLive").FullName
 $archive = "$base\root.tar.gz"
