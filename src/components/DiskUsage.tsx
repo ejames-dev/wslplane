@@ -112,7 +112,7 @@ export function DiskUsage({ preview, host, distros }: Props) {
       ))}
       {report && !rows.length && !partial && <p>No registered WSL 2 disks found.</p>}
       {rows.map(({ disk, root, gap, alert, running, capacity }) => (
-        <section key={disk.distro} className="disk-row">
+        <section key={disk.distro} className="disk-row" aria-label={`Storage for ${disk.distro}`}>
           <div className="disk-heading">
             <strong>{disk.distro}</strong>
             <span className="pill pill-muted">{disk.kind ?? "Unknown type"}</span>

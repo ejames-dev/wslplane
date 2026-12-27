@@ -2,19 +2,9 @@
 
 Updated 2026-12-27 · Latest release: [v0.1.0](https://github.com/ejames-dev/wslplane/releases/tag/v0.1.0)
 
-**Next milestone: review the verified preview for release scope.** All five objectives have been integrated for testing. Integration does not imply release readiness.
+**0.2.0 release candidate, not yet published.** All five integrated features are present in the candidate. The core dashboard works without `wslc.exe`. Container inspection is on demand. The governor is off on every launch.
 
-| Original objective | Repository status | Next decision |
-| --- | --- | --- |
-| 1. WSL containers | [Integrated #1](https://github.com/ejames-dev/wslplane/pull/1) | Check concurrent session shutdown and switching. |
-| 2. Configuration editor | [Merged #2](https://github.com/ejames-dev/wslplane/pull/2), unreleased | Repeat editor checks on the release candidate. |
-| 3. Host-pressure governor | [Integrated #3](https://github.com/ejames-dev/wslplane/pull/3) | Keep automatic reclaim off by default. |
-| 4. VHDX storage | [Integrated #4](https://github.com/ejames-dev/wslplane/pull/4) | Check locked-disk fallback with running Ubuntu. |
-| 5. Static Rust collector | [Merged #5](https://github.com/ejames-dev/wslplane/pull/5), unreleased | Repeat the Alpine handover test on the release candidate. |
-
-## v0.2.0 proposal — Python-free monitoring and configuration
-
-Prioritize monitoring and configuration. Do not require `wslc.exe` for the core dashboard. Add read-only storage inspection only if it passes its own checks before release.
+## v0.2.0 — monitoring, configuration and optional controls
 
 ### 1. Verify the static collector first
 
@@ -41,13 +31,11 @@ See the [configuration guide](configuration.md).
 
 - [x] Reconcile the branch with `main`. Use the existing `root_fs` fields from the Rust collector rather than adding a second measurement path.
 - [x] Use native Windows fixtures for dynamic, locked and sparse file measurements.
-- [ ] Repeat the locked-file fallback check with running Ubuntu. Label Linux device capacity separately from Windows allocation, file length and virtual capacity.
+- [x] Check Ubuntu Base 24.04.5 online, locked after detach, and unlocked after refresh. The hosted runner could read the attached VHDX. The offline sharing violation produced a partial scan without an alert.
+- [x] Test **Linux device capacity** with simulated unavailable Windows metadata and a fresh, matching sample. Stale, invalid and mismatched samples supply no capacity.
+- [ ] Verify the fallback on a host where an attached disk denies metadata access. Do not force a lock on a running guest.
 - [x] Test both alert thresholds: the gap must be **at least 4 GiB and at least 20% of allocation**. Suppress estimates for stopped or mismatched distros, stale samples and missing data. Skip fixed and differencing disks.
-- [ ] Verify the dashboard never attaches, compacts or changes a disk. Explain that the allocation gap includes overhead and is not guaranteed savings.
-
-## v0.3.0 proposal — opt-in controls and container inspection
-
-Both features are integrated early for verification. Check them independently before shipping.
+- [x] Review metadata-only disk access and compare the offline Ubuntu disk hash across refreshes. Explain that the gap includes overhead and is not guaranteed savings.
 
 ### 4. Verify the governor — #3
 
@@ -64,15 +52,15 @@ Use Windows with a compatible `wslc.exe`, an existing test session and a disposa
 
 - [x] With only a container VM running, show the panel without starting an unrelated distro. With an ordinary distro running and no session, expanding the panel must create nothing.
 - [x] Check session VM state before queries. Terminate the fixture session, rescan and verify no new CLI launch or VM appears.
-- [ ] Check a session stopping between discovery and a concurrent poll or logs request. An observed process is not an atomic lease.
+- [ ] Force a stop in the exact interval between process observation and CLI launch. The concurrent shutdown test does not guarantee this timing.
 - [x] Match live list and stats by full ID in the fixture, check running and exited states, a known log message and recent events in the dashboard.
 - [ ] Compare event and log ordering with the CLI across multiple containers.
 - [x] Cancel and confirm start, stop and restart. Recheck identity and state before execution.
-- [ ] Changing sessions must clear pending confirmations and logs.
+- [x] Changing sessions clears pending confirmations and logs. With two live sessions, end the selected one during polling, verify polling pauses and recover the surviving session.
 - [x] End the session and rescan. Check the idle distro view and verify that no new container queries start while collapsed.
 
 ## Release checklist
 
-- [ ] **Before tagging:** Align versions in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. Update the [README](../README.md) and [changelog](../CHANGELOG.md) for what actually ships.
+- [x] **Before tagging:** Align versions in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. Update the [README](../README.md) and [changelog](../CHANGELOG.md) for what actually ships.
 - [ ] **On the release candidate:** Run collector verification, frontend tests and production build, Windows host tests and `cargo check`. Record Windows, WSL and distro versions plus any skipped scenarios.
 - [ ] **Before publishing:** Smoke-test the draft release’s NSIS, MSI and portable x64 builds, including tray reopen and explicit quit. Verify `SHA256SUMS.txt` against the packaged downloads.

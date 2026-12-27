@@ -57,6 +57,8 @@ function CliStarts($exe, [long]$since = 0) {
 }
 if ($Scenario -eq 'ubuntu') {
     $name = 'PlaneUbuntu'
+    $standby = 'PlaneStandby'
+    $createdStandby = $false
     wsl.exe --import $name "$base\$name" "$base\root.tar" --version 2
     if ($LASTEXITCODE) { throw 'Cannot import Ubuntu fixture' }
     try {
@@ -64,6 +66,13 @@ if ($Scenario -eq 'ubuntu') {
         wsl.exe -d $name --cd / --exec sh -ec '. /etc/os-release; test "$ID" = ubuntu; echo "$PRETTY_NAME"; df -B1 /'
         if ($LASTEXITCODE -or $keeper.HasExited) { throw 'Ubuntu guest unavailable' }
         Dashboard 'ubuntu-storage'
+        # Hosted services may probe the default distro at any time. As in the
+        # handover test, keep those probes off the disk being tested offline.
+        wsl.exe --import $standby "$base\$standby" "$base\root.tar" --version 2
+        if ($LASTEXITCODE) { throw 'Cannot import standby fixture' }
+        $createdStandby = $true
+        wsl.exe --set-default $standby
+        if ($LASTEXITCODE) { throw 'Cannot select standby fixture' }
         wsl.exe --terminate $name
         if ($LASTEXITCODE) { throw 'Cannot stop Ubuntu fixture' }
         Wait-Until { !(wsl.exe --list --running --quiet | Where-Object { $_.Trim() -eq $name }) } 'Ubuntu stop'
@@ -72,7 +81,10 @@ if ($Scenario -eq 'ubuntu') {
         $path = "$base\$name\ext4.vhdx"
         $deadline = [DateTime]::UtcNow.AddSeconds(100)
         do {
-            if ([DateTime]::UtcNow -ge $deadline) { throw 'Ubuntu disk still attached' }
+            if ([DateTime]::UtcNow -ge $deadline) {
+                Trace-Guests 'waiting for Ubuntu disk'
+                throw 'Ubuntu disk could not be opened for exclusive reading'
+            }
             Start-Sleep 2
             try { $lock = [IO.File]::Open($path,'Open','Read','None') } catch [IO.IOException] { $lock = $null }
         } until ($lock)
@@ -85,6 +97,7 @@ if ($Scenario -eq 'ubuntu') {
         Write-Host 'PASS: offline VHDX content unchanged'
     } finally {
         wsl.exe --unregister $name
+        if ($createdStandby) { wsl.exe --unregister $standby }
     }
     $deadline = [DateTime]::UtcNow.AddSeconds(100)
     while (Get-Process vmmemWSL -ErrorAction Ignore) {

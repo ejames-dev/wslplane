@@ -51,6 +51,7 @@ switch ($Check) {
         Assert-Memory
         Open-Panel 'VHDX storage'
         Click 'Refresh disks'
+        $root = Find-Control 'Storage for PlaneUbuntu'
         $null = Match-Name '[KMG]iB / .*GiB'
         $null = Find-Control 'Windows allocated'
         $null = Find-Control 'File length'
@@ -66,6 +67,7 @@ switch ($Check) {
     }
     'ubuntu-locked' {
         Click 'Refresh disks'
+        $root = Find-Control 'Storage for PlaneUbuntu'
         $null = Find-Control 'Stopped'
         $null = Find-Control 'Unknown type'
         $null = Match-Name 'Windows cannot read the VHDX type and capacity while the file is in use|VHDX metadata unavailable'
@@ -73,6 +75,7 @@ switch ($Check) {
     }
     'ubuntu-offline' {
         Click 'Refresh disks'
+        $root = Find-Control 'Storage for PlaneUbuntu'
         $null = Find-Control 'Stopped'
         $null = Find-Control 'VHDX capacity'
         $null = Find-Control 'dynamic'
