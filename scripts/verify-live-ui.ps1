@@ -49,6 +49,10 @@ switch ($Check) {
         Open-Panel 'VHDX storage'
         $null = Find-Control 'Refresh disks'
         $null = Match-Name '[KMG]iB / .*GiB'
+        $measurements = @($root.FindAll($scope, [Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { $_.Current.Name } | Where-Object { $_ -match '^[0-9.]+ [KMG]iB / [0-9.]+ GiB$' } | Sort-Object -Unique)
+        Write-Host "Root usage: $($measurements -join '; ')"
+        if ($measurements.Count -ne 2) { throw 'Expected two distinct root measurements' }
         Open-Panel 'VHDX storage'
     }
     'handover' {
@@ -65,7 +69,7 @@ switch ($Check) {
         Open-Panel 'WSL containers'
         Start-Sleep 6
         $root.FindAll($scope, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'session|wslc|container|planeprobe|stats|events|running|failed' } | Select-Object -Unique -First 14 | Write-Host
-        $null = Find-Control 'planeprobe'
+        $null = Match-Name '^planeprobe$'
         $null = Find-Control 'running'
         $null = Match-Name '[KMG]iB / .*GiB'
         Click 'Logs'

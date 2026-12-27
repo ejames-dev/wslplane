@@ -65,8 +65,8 @@ if ($Scenario -eq 'containers') {
         if ($session) {
             Write-Host "WSLC starts by the app: $(CliStarts 'wslc.exe')"
             Write-Host 'Terminating disposable session'
-            wslc.exe --session $session system session terminate
-            if ($LASTEXITCODE) { throw 'Session termination failed' }
+            $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
+            if (!$terminate.WaitForExit(30000) -or $terminate.ExitCode) { throw 'Session termination failed' }
         }
     }
     Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'container VM termination'
@@ -149,7 +149,16 @@ try {
     wsl.exe -d PlaneNoExec --cd / --exec grep -q ' /tmp tmpfs .*noexec' /proc/mounts
     if ($LASTEXITCODE) { throw 'Test guest could not mount private noexec /tmp' }
     Dashboard 'noexec'
+    wsl.exe -d PlaneNoExec --cd / --exec sh -ec 'test ! -e /tmp/wslplane-collector-v1 && test ! -e /tmp/wslplane-collector-v1-user'
+    if ($LASTEXITCODE) { throw 'Unusable collector left behind after failed staging' }
     Assert-Collectors PlaneNext
 } finally {
     foreach ($name in $created) { wsl.exe --unregister $name }
+}
+
+# Let WSL idle naturally; never use a VM-wide shutdown to drive the test.
+$deadline = [DateTime]::UtcNow.AddSeconds(100)
+while (Get-Process vmmemWSL -ErrorAction Ignore) {
+    if ([DateTime]::UtcNow -gt $deadline) { throw 'Distro VM did not return to idle' }
+    Start-Sleep 2
 }
