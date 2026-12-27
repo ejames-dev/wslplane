@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][ValidateSet('portable','msi','nsis')]$Package,
-    [ValidateSet('guests','containers')][string]$Live)
+    [ValidateSet('guests','containers','ubuntu','sessions')][string]$Live)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Disposable hosted Windows runner required'

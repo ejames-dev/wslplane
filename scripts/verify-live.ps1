@@ -1,5 +1,5 @@
 # Opt-in integration test. Never import, launch, or terminate a developer's distros.
-param([ValidateSet('guests','containers')]$Scenario, [long]$Handle, [int]$AppId)
+param([ValidateSet('guests','containers','ubuntu','sessions')]$Scenario, [long]$Handle, [int]$AppId)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Disposable hosted Windows runner required'
@@ -15,8 +15,15 @@ if (Get-Command wslc.exe -ErrorAction Ignore) {
 } else { throw 'wslc.exe unavailable' }
 $base = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\PlaneLive").FullName
 $archive = "$base\root.tar.gz"
-Invoke-WebRequest 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.2-x86_64.tar.gz' -OutFile $archive
-if ((Get-FileHash $archive).Hash -ne '412454ed98025ad9cd910d13f3d448b184e81502baa83180e89f98d0f13674be') { throw 'Bad Alpine image digest' }
+if ($Scenario -eq 'ubuntu') {
+    $url = 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz'
+    $digest = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
+} else {
+    $url = 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.2-x86_64.tar.gz'
+    $digest = '412454ed98025ad9cd910d13f3d448b184e81502baa83180e89f98d0f13674be'
+}
+Invoke-WebRequest $url -OutFile $archive
+if ((Get-FileHash $archive).Hash -ne $digest) { throw 'Bad rootfs digest' }
 # Add the automount setting before first boot. Keep Linux symlinks inside the tar.
 @'
 import io, sys, tarfile
@@ -45,6 +52,78 @@ function CliStarts($exe) {
     @(Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | Where-Object {
         $_.SourceEventArgs.NewEvent.ParentProcessID -eq $AppId -and $_.SourceEventArgs.NewEvent.ProcessName -eq $exe
     }).Count
+}
+if ($Scenario -eq 'ubuntu') {
+    $name = 'PlaneUbuntu'
+    wsl.exe --import $name "$base\$name" "$base\root.tar" --version 2
+    if ($LASTEXITCODE) { throw 'Cannot import Ubuntu fixture' }
+    try {
+        $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec sleep 480" -PassThru
+        wsl.exe -d $name --cd / --exec sh -ec '. /etc/os-release; test "$ID" = ubuntu; echo "$PRETTY_NAME"; df -B1 /'
+        if ($LASTEXITCODE -or $keeper.HasExited) { throw 'Ubuntu guest unavailable' }
+        Dashboard 'ubuntu-storage'
+        wsl.exe --terminate $name
+        if ($LASTEXITCODE) { throw 'Cannot stop Ubuntu fixture' }
+        Wait-Until { !(wsl.exe --list --running --quiet | Where-Object { $_.Trim() -eq $name }) } 'Ubuntu stop'
+        Dashboard 'ubuntu-offline'
+    } finally {
+        wsl.exe --unregister $name
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(100)
+    while (Get-Process vmmemWSL -ErrorAction Ignore) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'Ubuntu VM did not return to idle' }
+        Start-Sleep 2
+    }
+    return
+}
+if ($Scenario -eq 'sessions') {
+    # Seed one persistent session and one named ephemeral session in a separate console.
+    wslc.exe import "$base\root.tar" planeprobe:latest
+    if ($LASTEXITCODE) { throw 'Local import failed' }
+    $sessions = @((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions)
+    if ($sessions.Count -ne 1) { throw 'Expected a single test session' }
+    $first = $sessions[0].Name
+    $second = 'zz-plane-alt'
+    $ids = @{}
+    try {
+        $shell = Start-Process wslc.exe -ArgumentList "system session enter --name $second `"$base\second`"" -WindowStyle Hidden -PassThru
+        Wait-Until {
+            if ($shell.HasExited) { throw "Temporary session exited: $($shell.ExitCode)" }
+            ((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions.Name -contains $second)
+        } 'second session'
+        wslc.exe --session $second import "$base\root.tar" planeprobe:latest
+        if ($LASTEXITCODE) { throw 'Secondary import failed' }
+        foreach ($entry in @(@($first,'plane-a'),@($second,'plane-b'))) {
+            $id = wslc.exe --session $entry[0] run --name $entry[1] -d planeprobe:latest /bin/sh -c "echo $($entry[1])-ready; exec sleep 600"
+            if ($LASTEXITCODE -or $id -notmatch '^[a-f0-9]{64}$') { throw 'Fixture start failed' }
+            $ids[$entry[0]] = $id
+        }
+        Dashboard 'switch-sessions'
+        # Keep the first session alive when the selected one disappears.
+        wslc.exe --session $second container stop $ids[$second]
+        if ($LASTEXITCODE) { throw 'Cannot stop secondary fixture' }
+        Dashboard 'selected-exited'
+        $poll = CliStarts 'wslc.exe'
+        Wait-Until { (CliStarts 'wslc.exe') -gt $poll } 'poll before concurrent shutdown'
+        wslc.exe --session $second system session terminate
+        if ($LASTEXITCODE) { throw 'Session termination failed' }
+        $ids.Remove($second)
+        Wait-Until { !(Get-Process "vmmem$second" -ErrorAction Ignore) } 'secondary VM exit'
+        Dashboard 'lost-session'
+        $before = CliStarts 'wslc.exe'
+        Start-Sleep 7
+        if ((CliStarts 'wslc.exe') -ne $before -or (Get-Process "vmmem$second" -ErrorAction Ignore)) { throw 'Session polling did not pause' }
+        Dashboard 'recover-session'
+        if ((CliStarts 'wsl.exe') -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Distro query in container-only test' }
+    } finally {
+        foreach ($name in @($second,$first)) {
+            if (!(Get-Process "vmmem$name" -ErrorAction Ignore)) { continue }
+            if ($ids[$name]) { wslc.exe --session $name container stop $ids[$name] }
+            wslc.exe --session $name system session terminate
+        }
+    }
+    Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'session cleanup'
+    return
 }
 if ($Scenario -eq 'containers') {
     # Create the runner's first session explicitly via a local image import.
