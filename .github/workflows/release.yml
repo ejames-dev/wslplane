@@ -4,6 +4,10 @@ on:
   # Manual runs produce test artifacts only, even when run on an existing tag.
   workflow_dispatch:
     inputs:
+      live_wsl:
+        description: Run live WSL2 tests on a disposable Windows runner instead of installer checks
+        type: boolean
+        default: false
       preview_run:
         description: Optional Release run ID to recheck a prior manual main build without rebuilding
         type: string
@@ -145,7 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [portable, nsis, msi]
+        package: ${{ fromJSON(inputs.live_wsl && '["live"]' || '["portable","nsis","msi"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -177,7 +181,12 @@ jobs:
           run-id: ${{ inputs.preview_run || github.run_id }}
           name: ${{ steps.previous.outputs.name || needs.build-windows.outputs.preview }}
           path: release-assets
+      - name: Exercise live WSL2 guests and session discovery
+        if: matrix.package == 'live'
+        shell: pwsh
+        run: ./scripts/verify-live.ps1
       - name: Verify checksums, installation, idle dashboard, editor, tray and removal
+        if: matrix.package != 'live'
         shell: pwsh
         run: ./scripts/verify-windows.ps1 -Package ${{ matrix.package }}
 
