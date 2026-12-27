@@ -49,7 +49,6 @@ switch ($Check) {
     'ubuntu-storage' {
         $null = Match-Name '^PlaneUbuntu(\s*\d+)?'
         Assert-Memory
-        Open-Panel 'VHDX storage'
         Click 'Refresh disks'
         $root = Find-Control 'Storage for PlaneUbuntu'
         $null = Match-Name '[KMG]iB / .*GiB'
@@ -66,6 +65,7 @@ switch ($Check) {
         Assert-NoStaleUI 'Possible bloat'
     }
     'ubuntu-locked' {
+        Open-Panel 'VHDX storage'
         Click 'Refresh disks'
         $root = Find-Control 'Storage for PlaneUbuntu'
         $null = Find-Control 'Stopped'

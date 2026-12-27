@@ -58,26 +58,17 @@ function CliStarts($exe, [long]$since = 0) {
 if ($Scenario -eq 'ubuntu') {
     $name = 'PlaneUbuntu'
     $standby = 'PlaneStandby'
-    $createdStandby = $false
-    wsl.exe --import $name "$base\$name" "$base\root.tar" --version 2
-    if ($LASTEXITCODE) { throw 'Cannot import Ubuntu fixture' }
+    # Hosted probes may start the default distro. Never make the disk under
+    # test the default and take the offline measurements before its first boot.
+    wsl.exe --import $standby "$base\$standby" "$base\root.tar" --version 2
+    if ($LASTEXITCODE) { throw 'Cannot import standby fixture' }
+    $imported = $false
     try {
-        $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec sleep 480" -PassThru
-        wsl.exe -d $name --cd / --exec sh -ec '. /etc/os-release; test "$ID" = ubuntu; echo "$PRETTY_NAME"; df -B1 /'
-        if ($LASTEXITCODE -or $keeper.HasExited) { throw 'Ubuntu guest unavailable' }
-        Dashboard 'ubuntu-storage'
-        # Hosted services may probe the default distro at any time. As in the
-        # handover test, keep those probes off the disk being tested offline.
-        wsl.exe --import $standby "$base\$standby" "$base\root.tar" --version 2
-        if ($LASTEXITCODE) { throw 'Cannot import standby fixture' }
-        $createdStandby = $true
         wsl.exe --set-default $standby
         if ($LASTEXITCODE) { throw 'Cannot select standby fixture' }
-        wsl.exe --terminate $name
-        if ($LASTEXITCODE) { throw 'Cannot stop Ubuntu fixture' }
-        Wait-Until { !(wsl.exe --list --running --quiet | Where-Object { $_.Trim() -eq $name }) } 'Ubuntu stop'
-        # WSL can allow GetInfoOnly while attached. Force a sharing violation only
-        # after detach, then confirm refresh recovers and no file bytes changed.
+        wsl.exe --import $name "$base\$name" "$base\root.tar" --version 2
+        if ($LASTEXITCODE) { throw 'Cannot import Ubuntu fixture' }
+        $imported = $true
         $path = "$base\$name\ext4.vhdx"
         $deadline = [DateTime]::UtcNow.AddSeconds(100)
         do {
@@ -85,7 +76,7 @@ if ($Scenario -eq 'ubuntu') {
                 Trace-Guests 'waiting for Ubuntu disk'
                 throw 'Ubuntu disk could not be opened for exclusive reading'
             }
-            Start-Sleep 2
+            Start-Sleep 1
             try { $lock = [IO.File]::Open($path,'Open','Read','None') } catch [IO.IOException] { $lock = $null }
         } until ($lock)
         try {
@@ -95,9 +86,16 @@ if ($Scenario -eq 'ubuntu') {
         Dashboard 'ubuntu-offline'
         if ((Get-FileHash $path).Hash -ne $before) { throw 'Offline VHDX changed during refresh' }
         Write-Host 'PASS: offline VHDX content unchanged'
+        $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec sleep 480" -PassThru
+        wsl.exe -d $name --cd / --exec sh -ec '. /etc/os-release; test "$ID" = ubuntu; echo "$PRETTY_NAME"; df -B1 /'
+        if ($LASTEXITCODE -or $keeper.HasExited) { throw 'Ubuntu guest unavailable' }
+        Dashboard 'ubuntu-storage'
+        wsl.exe --terminate $name
+        if ($LASTEXITCODE) { throw 'Cannot stop Ubuntu fixture' }
+        Wait-Until { !(wsl.exe --list --running --quiet | Where-Object { $_.Trim() -eq $name }) } 'Ubuntu stop'
     } finally {
-        wsl.exe --unregister $name
-        if ($createdStandby) { wsl.exe --unregister $standby }
+        if ($imported) { wsl.exe --unregister $name }
+        wsl.exe --unregister $standby
     }
     $deadline = [DateTime]::UtcNow.AddSeconds(100)
     while (Get-Process vmmemWSL -ErrorAction Ignore) {

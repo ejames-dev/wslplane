@@ -31,7 +31,7 @@ See the [configuration guide](configuration.md).
 
 - [x] Reconcile the branch with `main`. Use the existing `root_fs` fields from the Rust collector rather than adding a second measurement path.
 - [x] Use native Windows fixtures for dynamic, locked and sparse file measurements.
-- [x] Check Ubuntu Base 24.04.5 online, locked after detach, and unlocked after refresh. The hosted runner could read the attached VHDX. The offline sharing violation produced a partial scan without an alert.
+- [x] Check Ubuntu Base 24.04.5 locked offline, unlocked after refresh, and online. The hosted runner could read the attached VHDX. The offline sharing violation produced a partial scan without an alert.
 - [x] Test **Linux device capacity** with simulated unavailable Windows metadata and a fresh, matching sample. Stale, invalid and mismatched samples supply no capacity.
 - [ ] Verify the fallback on a host where an attached disk denies metadata access. Do not force a lock on a running guest.
 - [x] Test both alert thresholds: the gap must be **at least 4 GiB and at least 20% of allocation**. Suppress estimates for stopped or mismatched distros, stale samples and missing data. Skip fixed and differencing disks.
