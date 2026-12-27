@@ -93,8 +93,11 @@ try {
     Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -ne [IntPtr]::Zero } 'main window'
     Wait-Until { [TrayProbe]::Find($app.Id,'tray_icon_app') -ne [IntPtr]::Zero } 'tray initialization'
     $window = [TrayProbe]::Find($app.Id,'Tauri Window').ToInt64()
-    $options = if ($Live) { @() } else { @('-Edit') }
-    powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $window @options
+    if ($Live) {
+        powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $window
+    } else {
+        powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $window -Edit
+    }
     if ($LASTEXITCODE) { throw 'Dashboard/editor checks failed' }
     if ($Live) {
         & "$PSScriptRoot/verify-live.ps1" -Scenario $Live -Handle $window -AppId $app.Id
