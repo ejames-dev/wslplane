@@ -1,4 +1,5 @@
-param([Parameter(Mandatory)][ValidateSet('portable','msi','nsis')]$Package)
+param([Parameter(Mandatory)][ValidateSet('portable','msi','nsis')]$Package,
+    [ValidateSet('guests','containers')][string]$Live)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Disposable hosted Windows runner required'
@@ -91,9 +92,18 @@ try {
     $app = Start-Process -FilePath $exe -PassThru
     Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -ne [IntPtr]::Zero } 'main window'
     Wait-Until { [TrayProbe]::Find($app.Id,'tray_icon_app') -ne [IntPtr]::Zero } 'tray initialization'
-    powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle ([TrayProbe]::Find($app.Id,'Tauri Window').ToInt64()) -Edit
+    $window = [TrayProbe]::Find($app.Id,'Tauri Window').ToInt64()
+    if ($Live) {
+        powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $window
+    } else {
+        powershell.exe -NoProfile -NonInteractive -File scripts/verify-dashboard.ps1 -Handle $window -Edit
+    }
     if ($LASTEXITCODE) { throw 'Dashboard/editor checks failed' }
-    Start-Sleep 6
+    if ($Live) {
+        & "$PSScriptRoot/verify-live.ps1" -Scenario $Live -Handle $window -AppId $app.Id
+    } else {
+        Start-Sleep 6
+    }
     $tray = [TrayProbe]::Find($app.Id,'tray_icon_app')
     if ($tray -eq [IntPtr]::Zero -or !$app.CloseMainWindow()) { throw 'Missing tray or main window' }
     Wait-Until { [TrayProbe]::Find($app.Id,'Tauri Window') -eq [IntPtr]::Zero } 'close to tray'
@@ -107,13 +117,14 @@ try {
     Wait-Until { [TrayProbe]::Quit($app.Id,$tray) } 'native Quit menu item'
     if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Quit failed' }
     Start-Sleep 2
-    if (Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | Where-Object { $_.SourceEventArgs.NewEvent.ParentProcessID -eq $app.Id }) {
+    if (!$Live -and (Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | Where-Object { $_.SourceEventArgs.NewEvent.ParentProcessID -eq $app.Id })) {
         throw 'Cold app launched WSL CLI'
     }
-    Write-Host 'Window launch, close, tray reopen, Quit and cold-VM checks passed'
+    Write-Host 'Window launch, close, tray reopen and Quit passed'
 } finally {
     Unregister-Event -SourceIdentifier WslStarts
 }
+if ($Live) { return }
 $null = New-Item -ItemType Directory -Path (Split-Path $yaml) -Force
 Set-Content $yaml '# keep' -NoNewline
 $before = (Get-FileHash $ini,$yaml).Hash -join ':'

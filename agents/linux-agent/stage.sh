@@ -9,7 +9,10 @@ if [ "$(wc -c < "$tmp")" -ne "$2" ]; then
     exit 1
 fi
 chmod 700 "$tmp"
-if [ ! -x "$tmp" ]; then
+# Some busybox shells report -x for root even on a noexec mount. Probe
+# the received executable before replacing a known-good collector. --help
+# exits before sampling, opening the governor pipe or modifying guest state.
+if [ ! -x "$tmp" ] || ! "$tmp" --help >/dev/null; then
     echo "Cannot execute the collector in /tmp. Check permissions and the noexec mount option." >&2
     exit 1
 fi

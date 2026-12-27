@@ -4,6 +4,11 @@ on:
   # Manual runs produce test artifacts only, even when run on an existing tag.
   workflow_dispatch:
     inputs:
+      live_wsl:
+        description: Choose installer verification or a disposable live WSL2 scenario
+        type: choice
+        options: [installers, guests, containers, both]
+        default: installers
       preview_run:
         description: Optional Release run ID to recheck a prior manual main build without rebuilding
         type: string
@@ -145,7 +150,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [portable, nsis, msi]
+        package: ${{ fromJSON(inputs.live_wsl == 'both' && '["guests","containers"]' || inputs.live_wsl == 'guests' && '["guests"]' || inputs.live_wsl == 'containers' && '["containers"]' || '["portable","nsis","msi"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -177,7 +182,12 @@ jobs:
           run-id: ${{ inputs.preview_run || github.run_id }}
           name: ${{ steps.previous.outputs.name || needs.build-windows.outputs.preview }}
           path: release-assets
+      - name: Exercise live WSL2 guests and session discovery
+        if: matrix.package == 'guests' || matrix.package == 'containers'
+        shell: pwsh
+        run: ./scripts/verify-windows.ps1 -Package portable -Live ${{ matrix.package }}
       - name: Verify checksums, installation, idle dashboard, editor, tray and removal
+        if: matrix.package != 'guests' && matrix.package != 'containers'
         shell: pwsh
         run: ./scripts/verify-windows.ps1 -Package ${{ matrix.package }}
 

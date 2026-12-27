@@ -98,6 +98,11 @@ def main():
         assert staged.stat().st_mode & 0o777 == 0o700
         truncated = subprocess.run(command, input=data[:32], capture_output=True)
         assert truncated.returncode != 0 and b"Incomplete collector transfer" in truncated.stderr
+        # Simulate an executable mode bit with an unusable program. Mode checks
+        # alone do not catch this on all guest shells when running as root.
+        denied = b"#!/bin/sh\nexit 126\n"
+        probe = subprocess.run([*command[:-1], str(len(denied))], input=denied, capture_output=True)
+        assert probe.returncode != 0 and b"noexec mount option" in probe.stderr
         assert staged.read_bytes() == data and list(staged.parent.iterdir()) == [staged]
         compare(staged)
         check_stream(staged)
