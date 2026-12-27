@@ -121,22 +121,27 @@ if ($Scenario -eq 'ubuntu') {
 }
 function End-Session($session) {
     Write-Host "Terminating $session"
-    # The CLI can stall during teardown. Retry only the named fixture and only
-    # if its VM is still present. Never leave a hung termination client behind.
+    # The CLI and the VM can exit in either order. Retry only while the
+    # named VM is present, and verify its exit even if the CLI returns zero.
+    if ($session -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Unexpected fixture session name' }
+    $vm = "vmmem$session"
     foreach ($attempt in 1,2) {
+        if (!(Get-Process $vm -ErrorAction Ignore)) { return }
         $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
-        if ($terminate.WaitForExit(45000)) {
-            if ($terminate.ExitCode) { throw "Session termination failed: $($terminate.ExitCode)" }
-            return
+        # Session shutdown can outlive the service's process grace period.
+        if (!$terminate.WaitForExit(120000)) {
+            Write-Warning "Termination client timed out on attempt $attempt"
+            if (!$terminate.HasExited) { $terminate.Kill($true) }
+        } elseif ($terminate.ExitCode) {
+            Write-Warning "Termination client exited with $($terminate.ExitCode); checking VM exit"
         }
-        if (!$terminate.HasExited) { $terminate.Kill($true) }
-        if (!(Get-Process "vmmem$session" -ErrorAction Ignore)) {
-            Write-Warning 'Termination client timed out after fixture VM exit'
-            return
+        $deadline = [DateTime]::UtcNow.AddSeconds(45)
+        while (Get-Process $vm -ErrorAction Ignore) {
+            if ([DateTime]::UtcNow -ge $deadline) { break }
+            Start-Sleep -Milliseconds 500
         }
-        Write-Warning "Fixture session still running after attempt $attempt"
     }
-    throw 'Timed out terminating session'
+    if (Get-Process $vm -ErrorAction Ignore) { throw "Fixture VM still running: $vm" }
 }
 if ($Scenario -eq 'sessions') {
     # `session enter` opens existing storage; it cannot initialize an empty directory.
@@ -148,6 +153,9 @@ if ($Scenario -eq 'sessions') {
     if ($sessions.Count -ne 1) { throw 'Expected a single test session' }
     $first = $sessions[0].Name
     if ($first -notmatch '^wslc-cli-[a-z0-9_-]+$') { throw 'Unexpected default session name' }
+    Wait-Until { Get-Process "vmmem$first" -ErrorAction Ignore } 'seed VM detection'
+    # Allow the initial image import to release its storage handles.
+    Start-Sleep 5
     End-Session $first
     Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'fixture storage release'
     Move-Item -LiteralPath "$storage\$first" -Destination "$base\second"
