@@ -116,10 +116,12 @@ function Verify-DryRun {
 }
 $created = @()
 function Start-Guest($name) {
-    $command = if ($name -eq 'PlaneNoExec') {
-        'sh -ec "mount -t tmpfs -o noexec,size=4m tmpfs /tmp; exec sleep 600"'
-    } else { 'sleep 600' }
-    $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec $command" -PassThru
+    # Mount synchronously as the first operation in this disposable guest.
+    if ($name -eq 'PlaneNoExec') {
+        wsl.exe -d $name --cd / --exec mount -t tmpfs -o noexec,size=4m tmpfs /tmp
+        if ($LASTEXITCODE) { throw 'Could not mount noexec /tmp' }
+    }
+    $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec sleep 600" -PassThru
     wsl.exe -d $name --cd / --exec sh -ec 'uname -r; ! command -v python3 && ! command -v python && ! grep -q " /mnt/c " /proc/mounts'
     if ($LASTEXITCODE -or $keeper.HasExited) { throw 'Expected Python-free guest without Windows mounts' }
 }
@@ -129,7 +131,6 @@ function Assert-Collectors($primary, $secondary) {
         $main = @($procs | Where-Object { $_.CommandLine -like "*$primary*--governor*" })
         $other = @($procs | Where-Object { $_.CommandLine -like "*$secondary*--no-vm*" })
         $ok = $main.Count -eq 1 -and $other.Count -eq [int][bool]$secondary -and $procs.Count -eq (1 + $other.Count)
-        if (!$ok) { Write-Host "Collector counts: total=$($procs.Count) primary=$($main.Count) secondary=$($other.Count)" }
         $ok
     } "primary $primary, secondary $secondary"
     Write-Host "PASS: single VM collector on $primary; secondary: $secondary"
@@ -158,11 +159,24 @@ try {
     wsl.exe -d PlaneNoExec --cd / --exec grep -q ' /tmp tmpfs .*noexec' /proc/mounts
     if ($LASTEXITCODE) { throw 'Test guest could not mount private noexec /tmp' }
     Dashboard 'noexec'
+    $running = @(wsl.exe --list --running --quiet | ForEach-Object { $_.Trim() })
+    if ($LASTEXITCODE -or $running -contains 'PlaneFirst' -or $running -notcontains 'PlaneNext' -or $running -notcontains 'PlaneNoExec') {
+        throw 'Unexpected running guest set after handover'
+    }
     wsl.exe -d PlaneNoExec --cd / --exec sh -ec 'test ! -e /tmp/wslplane-collector-v1 && test ! -e /tmp/wslplane-collector-v1-user'
     if ($LASTEXITCODE) { throw 'Unusable collector left behind after failed staging' }
+    # Check the actual guest processes, not transient wsl.exe retry wrappers.
+    wsl.exe -d PlaneNoExec --cd / --exec sh -ec 'for file in /proc/[0-9]*/exe; do case $(readlink "$file") in /tmp/wslplane-collector*) exit 1;; esac; done'
+    if ($LASTEXITCODE) { throw 'Collector is running in the noexec guest' }
+    wsl.exe --terminate PlaneNoExec
+    if ($LASTEXITCODE) { throw 'Failed to end the noexec fixture' }
     Assert-Collectors PlaneNext
+    Dashboard 'handover'
 } finally {
-    foreach ($name in $created) { wsl.exe --unregister $name }
+    foreach ($name in $created) {
+        wsl.exe --unregister $name
+        if ($LASTEXITCODE) { Write-Warning "Runner cleanup failed for $name" }
+    }
 }
 
 # Let WSL idle naturally; never use a VM-wide shutdown to drive the test.

@@ -15,6 +15,20 @@ function Open-Panel($name) {
     $button = Match-Name ([regex]::Escape($name)) -Interactive
     Invoke-Control $button
 }
+function Guest-Tabs {
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::TabItem)
+    foreach ($tab in $root.FindAll($scope, $condition)) {
+        if ($tab.Current.Name -match '^(PlaneFirst|PlaneNext|PlaneNoExec)(?:\s*\d+)?(?:\s*RSS)?$') { $Matches[1] }
+    }
+}
+function Assert-Tabs([string[]]$expected) {
+    for ($i=0; $i -lt 60; $i++) {
+        $actual = @(Guest-Tabs)
+        if (!(Compare-Object $expected $actual)) { return }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "Expected tabs $expected; found $actual"
+}
 function Assert-Memory {
     $null = Find-Control 'Linux memory breakdown'
     $null = Match-Name '^Root collector active'
@@ -37,15 +51,14 @@ switch ($Check) {
         Open-Panel 'Host-pressure governor'
     }
     'first' {
-        $null = Find-Control 'PlaneFirst'
+        Assert-Tabs @('PlaneFirst')
         Assert-Memory
         Open-Panel 'WSL containers'
         $null = Find-Control 'No active container sessions.'
         Open-Panel 'WSL containers'
     }
     'two-roots' {
-        $null = Find-Control 'PlaneFirst'
-        $null = Find-Control 'PlaneNext'
+        Assert-Tabs @('PlaneFirst','PlaneNext')
         Open-Panel 'VHDX storage'
         $null = Find-Control 'Refresh disks'
         $null = Match-Name '[KMG]iB / .*GiB'
@@ -56,13 +69,12 @@ switch ($Check) {
         Open-Panel 'VHDX storage'
     }
     'handover' {
-        $null = Find-Control 'PlaneNext'
+        Assert-Tabs @('PlaneNext')
         Assert-Memory
-        $old = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'PlaneFirst')
-        if ($root.FindFirst($scope,$old)) { throw 'Stale distro remained visible' }
     }
     'noexec' {
         $null = Match-Name 'noexec mount option'
+        Assert-Tabs @('PlaneNext')
         Assert-Memory
     }
     'container-actions' {
