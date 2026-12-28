@@ -111,8 +111,8 @@ export function DiskUsage({ preview, host, distros }: Props) {
         <p key={i}>{warning}</p>
       ))}
       {report && !rows.length && !partial && <p>No registered WSL 2 disks found.</p>}
-      {rows.map(({ disk, root, gap, alert, running }) => (
-        <section key={disk.distro} className="disk-row">
+      {rows.map(({ disk, root, gap, alert, running, capacity }) => (
+        <section key={disk.distro} className="disk-row" aria-label={`Storage for ${disk.distro}`}>
           <div className="disk-heading">
             <strong>{disk.distro}</strong>
             <span className="pill pill-muted">{disk.kind ?? "Unknown type"}</span>
@@ -132,12 +132,8 @@ export function DiskUsage({ preview, host, distros }: Props) {
               <dd>{bytes(disk.file_bytes)}</dd>
             </div>
             <div>
-              <dt>
-                {disk.virtual_bytes == null && root?.device_bytes
-                  ? "Linux device capacity"
-                  : "VHDX capacity"}
-              </dt>
-              <dd>{bytes(disk.virtual_bytes ?? root?.device_bytes)}</dd>
+              <dt>{capacity.label}</dt>
+              <dd>{bytes(capacity.bytes)}</dd>
             </div>
             <div>
               <dt>Linux root used / total</dt>

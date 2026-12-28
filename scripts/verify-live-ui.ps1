@@ -33,7 +33,81 @@ function Assert-Memory {
     $null = Find-Control 'Linux memory breakdown'
     $null = Match-Name '^Root collector active'
 }
+function Assert-NoStaleUI($regex) {
+    foreach ($item in $root.FindAll($scope, [Windows.Automation.Condition]::TrueCondition)) {
+        if ($item.Current.Name -match $regex) { throw "Unexpected UI matching $regex" }
+    }
+}
+function Select-Session($key, $expected) {
+    $combo = Find-Control ([Windows.Automation.ControlType]::ComboBox) ([Windows.Automation.AutomationElement]::ControlTypeProperty)
+    $combo.SetFocus()
+    [Windows.Forms.SendKeys]::SendWait($key)
+    $null = Match-Name "^$expected( planeprobe:latest)?$"
+    Assert-NoStaleUI 'Confirm stop|Close logs|plane-[ab]-ready'
+}
 switch ($Check) {
+    'ubuntu-storage' {
+        $null = Match-Name '^PlaneUbuntu(\s*\d+)?'
+        Assert-Memory
+        Click 'Refresh disks'
+        $root = Find-Control 'Storage for PlaneUbuntu'
+        $null = Match-Name '[KMG]iB / .*GiB'
+        $null = Find-Control 'Windows allocated'
+        $null = Find-Control 'File length'
+        $capacity = Match-Name '^(Linux device|VHDX) capacity$'
+        Write-Host "Online: $($capacity.Current.Name)"
+        if ($capacity.Current.Name -eq 'VHDX capacity') {
+            $null = Find-Control 'dynamic'
+        } else {
+            $null = Find-Control 'Unknown type'
+            $null = Match-Name 'Windows cannot read the VHDX type and capacity while the file is in use|VHDX metadata unavailable'
+        }
+        Assert-NoStaleUI 'Possible bloat'
+    }
+    'ubuntu-locked' {
+        Open-Panel 'VHDX storage'
+        Click 'Refresh disks'
+        $root = Find-Control 'Storage for PlaneUbuntu'
+        $null = Find-Control 'Stopped'
+        $null = Find-Control 'Unknown type'
+        $null = Match-Name 'Windows cannot read the VHDX type and capacity while the file is in use|VHDX metadata unavailable'
+        Assert-NoStaleUI 'Possible bloat|Linux device capacity|[KMG]iB / .*GiB'
+    }
+    'ubuntu-offline' {
+        Click 'Refresh disks'
+        $root = Find-Control 'Storage for PlaneUbuntu'
+        $null = Find-Control 'Stopped'
+        $null = Find-Control 'VHDX capacity'
+        $null = Find-Control 'dynamic'
+        Assert-NoStaleUI 'Possible bloat|Linux device capacity'
+    }
+    'switch-sessions' {
+        Open-Panel 'WSL containers'
+        Select-Session '{HOME}' 'plane-a'
+        Click 'Logs'
+        $null = Match-Name 'plane-a-ready'
+        Click 'Stop'
+        $null = Find-Control 'Confirm stop'
+        Select-Session '{END}' 'plane-b'
+        Click 'Logs'
+        $null = Match-Name 'plane-b-ready'
+        Click 'Stop'
+        $null = Find-Control 'Confirm stop'
+        Select-Session '{HOME}' 'plane-a'
+        Select-Session '{END}' 'plane-b'
+    }
+    'selected-exited' { $null = Find-Control 'exited' }
+    'lost-session' {
+        $null = Match-Name 'Rescan sessions to retry'
+        Assert-NoStaleUI 'plane-b|Confirm stop|Close logs'
+    }
+    'recover-session' {
+        Click 'Rescan sessions'
+        $null = Match-Name '^plane-a( planeprobe:latest)?$'
+        Assert-NoStaleUI 'plane-b|Confirm stop|Close logs'
+        Open-Panel 'WSL containers'
+    }
+
     'enable-dry-run' {
         Open-Panel 'Host-pressure governor'
         $null = Find-Control 'Start dry run'

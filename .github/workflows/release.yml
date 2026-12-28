@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       live_wsl:
-        description: Choose installer verification or a disposable live WSL2 scenario
+        description: Choose installers, live WSL2 scenarios, or all seven checks (candidate)
         type: choice
-        options: [installers, guests, containers, both]
+        options: [installers, guests, containers, both, ubuntu, sessions, edge, candidate]
         default: installers
       preview_run:
         description: Optional Release run ID to recheck a prior manual main build without rebuilding
@@ -150,7 +150,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: ${{ fromJSON(inputs.live_wsl == 'both' && '["guests","containers"]' || inputs.live_wsl == 'guests' && '["guests"]' || inputs.live_wsl == 'containers' && '["containers"]' || '["portable","nsis","msi"]') }}
+        package: >-
+          ${{ fromJSON(
+            inputs.live_wsl == 'candidate' && '["portable","nsis","msi","guests","containers","ubuntu","sessions"]' ||
+            inputs.live_wsl == 'edge' && '["ubuntu","sessions"]' ||
+            inputs.live_wsl == 'both' && '["guests","containers"]' ||
+            inputs.live_wsl == 'guests' && '["guests"]' ||
+            inputs.live_wsl == 'containers' && '["containers"]' ||
+            inputs.live_wsl == 'ubuntu' && '["ubuntu"]' ||
+            inputs.live_wsl == 'sessions' && '["sessions"]' ||
+            '["portable","nsis","msi"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -183,11 +192,11 @@ jobs:
           name: ${{ steps.previous.outputs.name || needs.build-windows.outputs.preview }}
           path: release-assets
       - name: Exercise live WSL2 guests and session discovery
-        if: matrix.package == 'guests' || matrix.package == 'containers'
+        if: contains(fromJSON('["guests","containers","ubuntu","sessions"]'), matrix.package)
         shell: pwsh
         run: ./scripts/verify-windows.ps1 -Package portable -Live ${{ matrix.package }}
       - name: Verify checksums, installation, idle dashboard, editor, tray and removal
-        if: matrix.package != 'guests' && matrix.package != 'containers'
+        if: contains(fromJSON('["portable","msi","nsis"]'), matrix.package)
         shell: pwsh
         run: ./scripts/verify-windows.ps1 -Package ${{ matrix.package }}
 

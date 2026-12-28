@@ -46,7 +46,8 @@ if ($Live) {
 $null = Find-Control "Distro VM is stopped $([char]0x2014) passive watch active"
 # Scope controls to WebView2 so Close cannot select the title-bar button.
 $root = Find-Control ([Windows.Automation.ControlType]::Document) ([Windows.Automation.AutomationElement]::ControlTypeProperty)
-Write-Host 'Native dashboard is idle'
+$null = Find-Control "v$env:PACKAGE_VERSION"
+Write-Host "Native dashboard is idle at v$env:PACKAGE_VERSION"
 if (!$Edit) { exit 0 }
 $ini = "$env:USERPROFILE\.wslconfig"
 $yaml = "$env:LOCALAPPDATA\wslc\settings.yaml"

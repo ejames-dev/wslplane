@@ -1,6 +1,6 @@
 {
   "name": "wslplane",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Passive Windows/WSL2 memory X-Ray, cgroup workload tree, and manual reclaim desktop utility.",
   "private": true,
   "type": "module",

@@ -1,5 +1,5 @@
 # Opt-in integration test. Never import, launch, or terminate a developer's distros.
-param([ValidateSet('guests','containers')]$Scenario, [long]$Handle, [int]$AppId)
+param([ValidateSet('guests','containers','ubuntu','sessions')]$Scenario, [long]$Handle, [int]$AppId)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Disposable hosted Windows runner required'
@@ -15,8 +15,15 @@ if (Get-Command wslc.exe -ErrorAction Ignore) {
 } else { throw 'wslc.exe unavailable' }
 $base = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\PlaneLive").FullName
 $archive = "$base\root.tar.gz"
-Invoke-WebRequest 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.2-x86_64.tar.gz' -OutFile $archive
-if ((Get-FileHash $archive).Hash -ne '412454ed98025ad9cd910d13f3d448b184e81502baa83180e89f98d0f13674be') { throw 'Bad Alpine image digest' }
+if ($Scenario -eq 'ubuntu') {
+    $url = 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz'
+    $digest = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
+} else {
+    $url = 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.2-x86_64.tar.gz'
+    $digest = '412454ed98025ad9cd910d13f3d448b184e81502baa83180e89f98d0f13674be'
+}
+Invoke-WebRequest $url -OutFile $archive
+if ((Get-FileHash $archive).Hash -ne $digest) { throw 'Bad rootfs digest' }
 # Add the automount setting before first boot. Keep Linux symlinks inside the tar.
 @'
 import io, sys, tarfile
@@ -41,14 +48,189 @@ function Dashboard($check) {
     if ($LASTEXITCODE) { throw "Dashboard check failed: $check" }
     Write-Host "PASS: $check"
 }
-function CliStarts($exe) {
+function CliStarts($exe, [long]$since = 0) {
     @(Get-Event -SourceIdentifier WslStarts -ErrorAction Ignore | Where-Object {
-        $_.SourceEventArgs.NewEvent.ParentProcessID -eq $AppId -and $_.SourceEventArgs.NewEvent.ProcessName -eq $exe
+        $_.SourceEventArgs.NewEvent.ParentProcessID -eq $AppId -and
+        $_.SourceEventArgs.NewEvent.ProcessName -eq $exe -and
+        [long]$_.SourceEventArgs.NewEvent.TIME_CREATED -ge $since
     }).Count
+}
+if ($Scenario -eq 'ubuntu') {
+    $name = 'PlaneUbuntu'
+    $standby = 'PlaneStandby'
+    # Hosted probes may start the default distro. Never make the disk under
+    # test the default and take the offline measurements before its first boot.
+    wsl.exe --import $standby "$base\$standby" "$base\root.tar" --version 2
+    if ($LASTEXITCODE) { throw 'Cannot import standby fixture' }
+    $imported = $false
+    try {
+        wsl.exe --set-default $standby
+        if ($LASTEXITCODE) { throw 'Cannot select standby fixture' }
+        wsl.exe --import $name "$base\$name" "$base\root.tar" --version 2
+        if ($LASTEXITCODE) { throw 'Cannot import Ubuntu fixture' }
+        $imported = $true
+        $path = "$base\$name\ext4.vhdx"
+        $deadline = [DateTime]::UtcNow.AddSeconds(180)
+        do {
+            if ([DateTime]::UtcNow -ge $deadline) {
+                Trace-Guests 'waiting for Ubuntu disk'
+                throw 'Ubuntu disk could not be opened for exclusive reading'
+            }
+            Start-Sleep 3
+            try {
+                $lock = [IO.File]::Open($path,'Open','Read','None')
+            } catch [IO.IOException] {
+                $lock = $null
+                # Import can leave the disk attached to the shared VM until
+                # idle. A runner probe can keep our standby fixture running.
+                if (Get-Process vmmemWSL -ErrorAction Ignore) {
+                    $running = @(wsl.exe --list --running --quiet | ForEach-Object { $_.Trim() })
+                    if ($LASTEXITCODE -or $running -contains $name) { throw 'Unexpected offline fixture state' }
+                    if ($running -contains $standby) {
+                        Write-Host 'Stopping disposable standby to allow VM idle'
+                        wsl.exe --terminate $standby
+                        if ($LASTEXITCODE) { throw 'Cannot stop standby fixture' }
+                    }
+                }
+            }
+        } until ($lock)
+        try {
+            $before = (Get-FileHash -InputStream $lock).Hash
+            Dashboard 'ubuntu-locked'
+        } finally { $lock.Dispose() }
+        Dashboard 'ubuntu-offline'
+        if ((Get-FileHash $path).Hash -ne $before) { throw 'Offline VHDX changed during refresh' }
+        Write-Host 'PASS: offline VHDX content unchanged'
+        $keeper = Start-Process wsl.exe -ArgumentList "-d $name --cd / --exec sleep 480" -PassThru
+        wsl.exe -d $name --cd / --exec sh -ec '. /etc/os-release; test "$ID" = ubuntu; echo "$PRETTY_NAME"; df -B1 /'
+        if ($LASTEXITCODE -or $keeper.HasExited) { throw 'Ubuntu guest unavailable' }
+        Dashboard 'ubuntu-storage'
+        wsl.exe --terminate $name
+        if ($LASTEXITCODE) { throw 'Cannot stop Ubuntu fixture' }
+        Wait-Until { !(wsl.exe --list --running --quiet | Where-Object { $_.Trim() -eq $name }) } 'Ubuntu stop'
+    } finally {
+        if ($imported) { wsl.exe --unregister $name }
+        wsl.exe --unregister $standby
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(100)
+    while (Get-Process vmmemWSL -ErrorAction Ignore) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'Ubuntu VM did not return to idle' }
+        Start-Sleep 2
+    }
+    return
+}
+function End-Session($session) {
+    Write-Host "Terminating $session"
+    # The CLI and the VM can exit in either order. Retry only while the
+    # named VM is present, and verify its exit even if the CLI returns zero.
+    if ($session -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Unexpected fixture session name' }
+    $vm = "vmmem$session"
+    foreach ($attempt in 1,2) {
+        if (!(Get-Process $vm -ErrorAction Ignore)) { return }
+        $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
+        # Session shutdown can outlive the service's process grace period.
+        if (!$terminate.WaitForExit(120000)) {
+            Write-Warning "Termination client timed out on attempt $attempt"
+            if (!$terminate.HasExited) { $terminate.Kill($true) }
+        } elseif ($terminate.ExitCode) {
+            Write-Warning "Termination client exited with $($terminate.ExitCode); checking VM exit"
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(45)
+        while (Get-Process $vm -ErrorAction Ignore) {
+            if ([DateTime]::UtcNow -ge $deadline) { break }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    if (Get-Process $vm -ErrorAction Ignore) { throw "Fixture VM still running: $vm" }
+}
+if ($Scenario -eq 'sessions') {
+    # `session enter` opens existing storage; it cannot initialize an empty directory.
+    $storage = "$env:LOCALAPPDATA\wslc\sessions"
+    if (Test-Path $storage) { throw 'Expected no existing session storage' }
+    wslc.exe import "$base\root.tar" planeprobe:latest
+    if ($LASTEXITCODE) { throw 'Local import failed' }
+    $sessions = @((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions)
+    if ($sessions.Count -ne 1) { throw 'Expected a single test session' }
+    $first = $sessions[0].Name
+    if ($first -notmatch '^wslc-cli-[a-z0-9_-]+$') { throw 'Unexpected default session name' }
+    Wait-Until { Get-Process "vmmem$first" -ErrorAction Ignore } 'seed VM detection'
+    # Allow the initial image import to release its storage handles.
+    Start-Sleep 5
+    End-Session $first
+    Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'fixture storage release'
+    Move-Item -LiteralPath "$storage\$first" -Destination "$base\second"
+    wslc.exe import "$base\root.tar" planeprobe:latest
+    if ($LASTEXITCODE) { throw 'Default session initialization failed' }
+    $second = 'zz-plane-alt'
+    $ids = @{}
+    $verified = $false
+    try {
+        Write-Host 'Entering second session'
+        # session enter needs an interactive console, not a workflow stdin pipe.
+        $shell = Start-Process wslc.exe -ArgumentList "system session enter --name $second `"$base\second`"" -WindowStyle Hidden -PassThru
+        Wait-Until {
+            if ($shell.HasExited) { throw "Temporary session exited: $($shell.ExitCode)" }
+            ((wslc.exe system info --format json | ConvertFrom-Json).Server.Sessions.Name -contains $second)
+        } 'second session'
+        Get-Process vmmem* | Select-Object -ExpandProperty ProcessName
+        foreach ($entry in @(@($first,'plane-a'),@($second,'plane-b'))) {
+            $id = wslc.exe --session $entry[0] run --name $entry[1] -d planeprobe:latest /bin/sh -c "echo $($entry[1])-ready; exec sleep 600"
+            if ($LASTEXITCODE -or $id -notmatch '^[a-f0-9]{64}$') { throw 'Fixture start failed' }
+            $ids[$entry[0]] = $id
+        }
+        Dashboard 'switch-sessions'
+        # Keep the first session alive when the selected one disappears.
+        wslc.exe --session $second container stop $ids[$second]
+        if ($LASTEXITCODE) { throw 'Cannot stop secondary fixture' }
+        Dashboard 'selected-exited'
+        # Start termination on the next discovery rather than an earlier queued event.
+        $poll = [DateTime]::UtcNow.ToFileTimeUtc()
+        Wait-Until { (CliStarts 'wslc.exe' $poll) -gt 0 } 'active polling before shutdown'
+        End-Session $second
+        $ids.Remove($second)
+        Wait-Until { !(Get-Process "vmmem$second" -ErrorAction Ignore) } 'secondary VM exit'
+        Dashboard 'lost-session'
+        # Win32_ProcessStartTrace is delivered in batches. Compare creation times,
+        # not delivery times, to exclude the discovery that reported the loss.
+        $paused = [DateTime]::UtcNow.ToFileTimeUtc()
+        Start-Sleep 8
+        $starts = CliStarts 'wslc.exe' $paused
+        Write-Host "CLI launches after session loss: $starts"
+        if ($starts) {
+            foreach ($event in Get-Event -SourceIdentifier WslStarts) {
+                $record = $event.SourceEventArgs.NewEvent
+                if ($record.ParentProcessID -eq $AppId -and [long]$record.TIME_CREATED -ge $poll) {
+                    $delta = ([long]$record.TIME_CREATED - $paused) / 10000
+                    Write-Host "$($record.ProcessName) event relative to pause: $delta ms"
+                }
+            }
+            throw 'Session polling did not pause'
+        }
+        if (Get-Process "vmmem$second" -ErrorAction Ignore) { throw 'Stopped session returned' }
+        Dashboard 'recover-session'
+        if ((CliStarts 'wsl.exe') -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Distro query in container-only test' }
+        $verified = $true
+    } finally {
+        $failed = @()
+        foreach ($name in @($second,$first)) {
+            try {
+                if (!(Get-Process "vmmem$name" -ErrorAction Ignore)) { continue }
+                if ($ids[$name]) { wslc.exe --session $name container stop $ids[$name] }
+                End-Session $name
+            } catch {
+                Write-Warning "Cleanup failed for ${name}: $_"
+                $failed += $name
+            }
+        }
+        if ($verified -and $failed.Count) { throw "Session cleanup failed: $failed" }
+    }
+    Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'session cleanup'
+    return
 }
 if ($Scenario -eq 'containers') {
     # Create the runner's first session explicitly via a local image import.
     $session = $null
+    $verified = $false
     try {
         wslc.exe import "$base\root.tar" planeprobe:latest
         if ($LASTEXITCODE) { throw 'Local container import failed' }
@@ -70,15 +252,17 @@ if ($Scenario -eq 'containers') {
         Start-Sleep 7
         if (!$closed -or (CliStarts 'wslc.exe') -ne $closed) { throw 'Expected polling only while panel is open' }
         if ((CliStarts 'wsl.exe') -ne 0 -or (Get-Process vmmemWSL -ErrorAction Ignore)) { throw 'Unrelated distro query' }
+        $verified = $true
     } finally {
         if ($session) {
             Write-Host "WSLC starts by the app: $(CliStarts 'wslc.exe')"
             if ($id -match '^[a-f0-9]{64}$') {
                 wslc.exe --session $session container stop $id
             }
-            Write-Host 'Terminating disposable session'
-            $terminate = Start-Process wslc.exe -ArgumentList "--session $session system session terminate" -PassThru
-            if (!$terminate.WaitForExit(30000) -or $terminate.ExitCode) { throw 'Session termination failed' }
+            try { End-Session $session } catch {
+                if ($verified) { throw }
+                Write-Warning "Cleanup failed for ${session}: $_"
+            }
         }
     }
     Wait-Until { !(Get-Process vmmem* -ErrorAction Ignore) } 'container VM termination'

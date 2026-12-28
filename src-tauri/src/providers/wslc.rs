@@ -92,9 +92,7 @@ fn confirmed(name: &str, vms: &[String]) -> bool {
 
 async fn run(args: &[&str], logs: bool) -> Result<String, String> {
     if let ["--session", session, ..] = args {
-        if !confirmed(session, &running_vms()) {
-            return Err("Container VM not confirmed running. Queries paused.".into());
-        }
+        require_vm(session, &running_vms())?;
     }
     let mut cmd = Command::new("wslc.exe");
     #[cfg(windows)]
@@ -181,8 +179,19 @@ fn available_sessions(names: Vec<String>, vms: &[String]) -> Vec<String> {
         .collect()
 }
 
+fn require_vm(session: &str, vms: &[String]) -> Result<(), String> {
+    if confirmed(session, vms) {
+        Ok(())
+    } else {
+        Err("Container VM not confirmed running. Queries paused.".into())
+    }
+}
+
 async fn require_active(session: &str) -> Result<(), String> {
     validate_session(session)?;
+    // A different session can keep discovery available after the selected one
+    // stops. Don't launch even `system info` for a stale selection.
+    require_vm(session, &running_vms())?;
     if list_container_sessions()
         .await?
         .iter()
@@ -487,6 +496,15 @@ mod tests {
             ["Dev Box"]
         );
         assert!(!confirmed("dev box", &["dev_box".into(), "dev_box".into()]));
+    }
+
+    #[test]
+    fn remaining_vm_does_not_authorize_discovery_for_a_stopped_selection() {
+        let mut vms = vec!["first".into(), "second".into()];
+        assert!(require_vm("Second", &vms).is_ok());
+        vms.pop();
+        assert!(require_vm("Second", &vms).is_err());
+        assert!(require_vm("First", &vms).is_ok());
     }
 
     #[tokio::test]

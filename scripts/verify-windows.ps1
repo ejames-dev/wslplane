@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][ValidateSet('portable','msi','nsis')]$Package,
-    [ValidateSet('guests','containers')][string]$Live)
+    [ValidateSet('guests','containers','ubuntu','sessions')][string]$Live)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'Disposable hosted Windows runner required'
@@ -20,7 +20,11 @@ foreach ($line in Get-Content "$assets\SHA256SUMS.txt") {
     $files[$Matches[3]] = $file
 }
 if ($files.Count -ne 3) { throw 'Expected three verified packages' }
-Write-Host 'All three SHA256 sums verified'
+if ([IO.Path]::GetFileName($files.zip) -notmatch '^WSLPlane_(\d+\.\d+\.\d+)(?:-preview-[a-f0-9]+)?_x64_portable\.zip$') {
+    throw 'Missing portable build version'
+}
+$env:PACKAGE_VERSION = $Matches[1]
+Write-Host "All three SHA256 sums verified for $env:PACKAGE_VERSION"
 function Run-Installer($file, $arguments) {
     $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "$file failed: $($p.ExitCode)" }
